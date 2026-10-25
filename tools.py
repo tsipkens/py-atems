@@ -271,73 +271,72 @@ def imshow_binary0(img, img_binary, pixsize=None, alpha=0.1, colors=[(1, 0, 0.5)
         img = overlay_scale(img, pixsize)
 
     mask = img_binary
-    if np.any(mask):
-        if fast:
-            if mask is not None:
-                img_local = _rgb(img).copy()
-                mask8 = np.asarray(mask, dtype=np.uint8)
-                if mask8.shape != img_local.shape[:2]:
-                    raise ValueError('Aggregate mask must match its source image.')
+    if fast:
+        if mask is not None:
+            img_local = _rgb(img).copy()
+            mask8 = np.asarray(mask, dtype=np.uint8)
+            if mask8.shape != img_local.shape[:2]:
+                raise ValueError('Aggregate mask must match its source image.')
 
-                # Shade over the mask region.
-                color = np.array(DEFAULT_COLORS[0], dtype=np.uint8)
-                mask_bool = mask8 > 0
-                img_local[mask_bool] = ((1 - alpha) * img_local[mask_bool] + alpha * color).astype(np.uint8)
+            # Shade over the mask region.
+            color = np.array(DEFAULT_COLORS[0], dtype=np.uint8)
+            mask_bool = mask8 > 0
+            img_local[mask_bool] = ((1 - alpha) * img_local[mask_bool] + alpha * color).astype(np.uint8)
 
-                # Draw border.
-                contours, _ = cv2.findContours(mask8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                cv2.drawContours(img_local, contours, -1, DEFAULT_COLORS[0], 2)
+            # Draw border.
+            contours, _ = cv2.findContours(mask8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(img_local, contours, -1, DEFAULT_COLORS[0], 2)
 
-            ax.imshow(img_local)
-            ax.axis('image')
-            ax.set_xticks([])
-            ax.set_yticks([])
+        ax.imshow(img_local)
+        ax.axis('image')
+        ax.set_xticks([])
+        ax.set_yticks([])
 
-        else:
-            ax.imshow(img, cmap='gray')
-            ax.axis('image')
-            ax.set_xticks([])
-            ax.set_yticks([])
+    else:
+        ax.imshow(img, cmap='gray')
+        ax.axis('image')
+        ax.set_xticks([])
+        ax.set_yticks([])
 
-            _, num_objects = label(mask, return_num=True)
-            if num_objects > 50:
-                return  # Skip mask plotting if contours exceed manageable count
+        _, num_objects = label(mask, return_num=True)
+        if num_objects > 50:
+            return  # Skip mask plotting if contours exceed manageable count
 
-            contours = find_contours(mask, level=0.5)
-            outer_contours, hole_contours = [], []
+        contours = find_contours(mask, level=0.5)
+        outer_contours, hole_contours = [], []
 
-            for contour in contours:
-                y, x = np.mean(contour, axis=0)
-                if mask[int(y), int(x)] == 1:
-                    outer_contours.append(contour)
-                else:
-                    hole_contours.append(contour)
+        for contour in contours:
+            y, x = np.mean(contour, axis=0)
+            if mask[int(y), int(x)] == 1:
+                outer_contours.append(contour)
+            else:
+                hole_contours.append(contour)
 
-            def contour_to_path(contour, code_type):
-                verts = [(x, y) for y, x in contour]
-                codes = [Path.MOVETO] + [code_type] * (len(verts) - 1)
-                return verts, codes
+        def contour_to_path(contour, code_type):
+            verts = [(x, y) for y, x in contour]
+            codes = [Path.MOVETO] + [code_type] * (len(verts) - 1)
+            return verts, codes
 
-            vertices, codes = [], []
+        vertices, codes = [], []
 
-            for outer in outer_contours:
-                verts, cs = contour_to_path(outer, Path.LINETO)
-                vertices.extend(verts + [verts[0]])
-                codes.extend(cs + [Path.CLOSEPOLY])
+        for outer in outer_contours:
+            verts, cs = contour_to_path(outer, Path.LINETO)
+            vertices.extend(verts + [verts[0]])
+            codes.extend(cs + [Path.CLOSEPOLY])
 
-            for hole in hole_contours:
-                verts, cs = contour_to_path(hole, Path.LINETO)
-                vertices.extend(verts + [verts[0]])
-                codes.extend(cs + [Path.CLOSEPOLY])
+        for hole in hole_contours:
+            verts, cs = contour_to_path(hole, Path.LINETO)
+            vertices.extend(verts + [verts[0]])
+            codes.extend(cs + [Path.CLOSEPOLY])
 
-            if vertices:
-                compound_path = Path(vertices, codes)
-                patch = PathPatch(
-                    compound_path, 
-                    facecolor=to_rgba(colors[0], alpha=alpha), 
-                    edgecolor=colors[0], lw=0.5
-                )
-                ax.add_patch(patch)
+        if vertices:
+            compound_path = Path(vertices, codes)
+            patch = PathPatch(
+                compound_path, 
+                facecolor=to_rgba(colors[0], alpha=alpha), 
+                edgecolor=colors[0], lw=0.5
+            )
+            ax.add_patch(patch)
 
 
 # ==========================================
