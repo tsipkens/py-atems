@@ -339,9 +339,11 @@ def imshow_binary0(img, img_binary, pixsize=None, alpha=0.1, colors=[(1, 0, 0.5)
             ax.add_patch(patch)
 
 
-# ==========================================
+# ======================================================
 # PUBLIC WRAPPER FUNCTIONS & COMPATIBILITY
-# ==========================================
+# Performs tiling of images and handles inputs.
+# NOTE: tools.imshow is the only function required now.
+# ======================================================
 def imshow(imgs, imgs_binary=None, idx=None, pixsizes=None, panel_size=3.5, show=True, **kwargs):
     """Display one or multiple images with uniform figure formatting."""
     # Legacy parameter support: check if second arg was passed as `idx`
