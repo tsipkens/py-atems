@@ -14,6 +14,29 @@ A python codebase to analyze TEM images of soot, which includes new methods asso
 
 ---
 
+### Quick start
+
+```python
+import matplotlib.pyplot as plt
+import tools, agg, pp
+
+imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
+imgs_binary, _, _ = agg.seg_kmeans(imgs, pixsizes, v='v6.1')
+
+aggs = agg.Aggs(imgs_binary, pixsizes, imgs, fns)  # table of aggregates + masks
+pp.pcm(aggs)                                        # primary particle size (dp_pcm)
+
+aggs.show()                    # page through images (arrow keys / slider / Jupyter widget)
+aggs.gallery(sort_by='da')     # page through cropped aggregates
+aggs.show_agg(0).save('agg0.pdf')  # raster image + editable vector annotations
+plt.show()
+```
+
+See [docs/CHANGES.md](docs/CHANGES.md) for the plotting and `Aggs` overhaul, speed-ups and
+changes in computed values relative to earlier versions.
+
+---
+
 ### License
 
 This software is released under a GNU GENERAL PUBLIC LICENSE license (see the corresponding license file for details).

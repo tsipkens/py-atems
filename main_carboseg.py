@@ -1,15 +1,14 @@
 
-import numpy as np
-
-from PIL import Image
+import matplotlib.pyplot as plt
 
 # Import custom modules
 import tools
-import agg, pp.pp as pp
+import agg
 
 # Load images from the 'images' directory
-imgs, pixsizes, fns = tools.load_imgs('images', detect=True)  # OPTION 3: load all images in 'images' folder
+imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
 
-imgs_binary = agg.carboseg.seg_cnn(imgs, pixsizes)
+imgs_binary = agg.seg_carboseg(imgs, pixsizes)
 
-tools.imshow_binary2(imgs, imgs_binary)
+tools.show(imgs, imgs_binary, pixsizes=pixsizes)
+plt.show()

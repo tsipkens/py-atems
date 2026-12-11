@@ -1,0 +1,310 @@
+# Overhaul: plotting, `Aggs`, and speed
+
+This document describes the overhaul on the `refactor-overhaul` branch. It covers the new
+layout, the new plotting and browsing tools, the new `Aggs` data structure, speed-ups,
+bug fixes, and every place where **computed values differ from earlier versions**.
+
+Legacy function names still work. They are thin wrappers around the new functions.
+
+---
+
+## 1. Quick start
+
+```python
+import matplotlib.pyplot as plt
+import tools, agg, pp
+
+imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
+imgs_binary, _, _ = agg.seg_kmeans(imgs, pixsizes, v='v6.1')
+
+aggs = agg.Aggs(imgs_binary, pixsizes, imgs, fns)   # = agg.analyze_binary(...)
+pp.pcm(aggs)                                         # adds dp_pcm and dp
+
+aggs                                  # summary statistics + table (HTML in Jupyter)
+aggs.show()                           # page through images: masks, Rg/da/dp circles, ids
+aggs.gallery(sort_by='da')            # page through cropped aggregates, largest first
+aggs[aggs.da > 100].gallery()         # filter, then browse
+aggs.show_agg(12).save('fig.pdf')     # one aggregate -> publication figure
+
+tools.show(imgs, imgs_binary, pixsizes=pixsizes)   # any images + masks
+plt.show()
+```
+
+---
+
+## 2. New layout
+
+| Before | After | Notes |
+|---|---|---|
+| `tools.py` (1300 lines) | `tools/` package | `tools/__init__.py` re-exports everything, so `tools.xxx` calls are unchanged. |
+| | `tools/plot.py` | Browsing, plotting and publication export. |
+| | `tools/image.py` | Raster helpers: `to_uint8`, `to_rgb`, `render`, `overlay_scale`, … |
+| | `tools/files.py` | Loading and saving images, pixel sizes and data. |
+| | `tools/metrics.py` | `iou`, `compare_count`, `pcf`, `Indexer`. |
+| | `tools/progress.py` | `tqdm2`, `textdone`, `textblue`. |
+| `agg/agg.py` | `agg/segment.py` | `seg_*` segmentation methods. |
+| `agg/Aggs.py` + `analyze_binary` in `agg/agg.py` | `agg/aggs.py` | One `Aggs` class; `analyze_binary` now returns it. |
+| duplicated helpers | `agg/metrics.py` | `box_counting`, `gyration`, `get_perimeter2`, `measure_labels`. |
+| `pp/__init__.py` (empty) | exports `pcm`, `edm_sbs`, `hough_simple`, `hough_kook2`, `seg_usamy` | Both `import pp` and `import pp.pp as pp` work. |
+| settings in `config_usamy.py` | `config/usamy.yaml` | `config_usamy.py` is now a small loader exposing the same upper-case names (`config.YGMAP`, …), so scripts are unchanged. Set `ATEMS_USAMY_CONFIG` to use another file. |
+
+The class is now `agg.Aggs`. It used to be `agg.Aggs.Aggs`.
+
+Other cleanup:
+- The `reload` hack in `agg/__init__.py` is gone.
+- Duplicate copies of `_rgb`, `get_perimeter2` and `box_counting` are gone.
+- `tabulate` is no longer used.
+
+---
+
+## 3. Plotting and browsing (`tools.plot`)
+
+### Design
+- **Raster image, vector annotations.** The image is the only raster element. Mask
+  outlines and fills, circles, boxes, text and the scale bar are matplotlib vector artists,
+  so in PDF/SVG they stay editable in Illustrator or Inkscape.
+- **Pixel coordinates throughout** (x = column, y = row). Crops (`window=`) and display
+  downsampling (`max_px=`) never move annotations.
+- **Fast overlays.** Mask contours come from OpenCV and are drawn as one `PathCollection`
+  per panel, with holes handled correctly. The old code used one patch per contour and gave
+  up above 50 objects.
+- The old cv2 scale bar was burned into the image pixels. The new **vector scale bar**
+  automatically picks a length of 1, 2 or 5 × 10ⁿ nm (or µm).
+
+### `tools.show(imgs, masks=None, *, labels, idx, pixsizes, instances, detections, titles, per_page=9, ...)`
+One call replaces the separate `imshow`/`imshow_binary`/… calls with different index
+ranges. It returns a **`Browser`** that pages through any number of images:
+
+| Environment | Navigation |
+|---|---|
+| Qt/Tk window, or Jupyter with `%matplotlib widget` | `←/→` (or PgUp/PgDn) change page, `Home/End`, a page slider, and **double-click a panel** to open it alone at full resolution. Zoom and pan work as usual. |
+| Jupyter or VS Code interactive window (inline backend) | ipywidgets slider plus ◀ ▶ buttons, if `ipywidgets` is installed (it is in `environment.yml`). |
+| Scripts or non-interactive backends | `b.next()`, `b.prev()`, `b.goto(k)`, `b.save(...)`, `b.save_pages(folder)`. |
+
+Arguments:
+- `idx` accepts an int, list, slice or boolean array, and keeps the order you give.
+- `labels` takes integer label images and gives one colour per instance.
+- `instances` takes overlapping records, such as microSAM particles.
+- `detections` takes YOLO dicts.
+- `annotate=callback(ax, i)` adds custom layers.
+
+Grids are downsampled for display (`max_px='auto'` gives 1600 px when there is more than
+one panel). `Browser.save` always re-renders at full resolution.
+
+### Building blocks
+- `tools.draw(ax, img, masks, labels, ...)` draws one panel onto any Axes, for custom figures.
+- The individual layers can be used directly: `add_image`, `add_masks`, `add_instances`,
+  `add_circles`, `add_points`, `add_boxes`, `add_text`, `add_scalebar`, `add_detections`.
+
+### Publication export: `tools.save_fig(fig, 'fig.pdf' | '.svg' | '.png', dpi=300)`
+- **PDF/SVG/EPS:** images are embedded as rasters at **native resolution** (interpolation
+  is switched to `'none'` while saving). Everything else stays vector, and text is kept as
+  real text (`svg.fonttype='none'`, `pdf.fonttype=42`).
+- **Text labels use a translucent box instead of a stroke "halo".** Matplotlib's path
+  effects convert text to outlines in vector output. `add_text(..., halo=True)` is still
+  available if you want the halo.
+- `Browser.save(path, page=…, items=[…])` and `Browser.save_pages(folder, fmt='pdf')` use
+  `save_fig`.
+- File size: a 2240×1952 image adds about 3 MB to a PDF at native resolution. Use
+  `save_fig(..., native=False)` to resample at `dpi` instead.
+
+### Raster output (PNG arrays)
+`tools.render(img, masks, labels, boxes, ...)` returns an RGB array. It is used by
+`write_images`, `write_yolo_detections` and similar writers. `draw_yolo_detections` and
+`draw_microsam_particles` are kept.
+
+### Legacy names → new functions
+| Legacy | Now |
+|---|---|
+| `imshow`, `imshow2` | `show(..., per_page=24)`. Still accepts `imshow(imgs, idx)` and returns `(fig, axes)`. |
+| `imshow_binary`, `imshow_binary2` | `show(imgs, masks, per_page=24)`. Accepts `alpha` → `fill`, `colors` → `color`, and `pixsize=`. |
+| `imshow0`, `imshow_binary0` | `draw(ax, ...)` on the current or given axes. |
+| `imshow_beside` | Two-panel `Browser`. |
+| `imshow_yolo` | `show(..., detections=...)`. |
+| `imshow_usamy_pp`, `imshow_usamy_combined` | `show(..., instances=particles)`. |
+| `imshow_agg(Aggs, ...)` | `Aggs.imshow(...)`. Requires an `agg.Aggs`. |
+| `Aggs.imshow(idx, f_*)` | `Aggs.show(annotate=...)`. The `f_*` flags are mapped. |
+| `Aggs.imshow1(idx, padding, dp_type)` | `Aggs.show_agg(idx, pad, dp_type)`. |
+| `agg.imshow(Aggs, imgs, imgs_binary, idx)` | `Aggs.show_agg`. Still works with **old pickled DataFrames** (`rect`/`first_pixel`). |
+
+---
+
+## 4. `agg.Aggs`: lightweight, flexible, easy to browse
+
+### Data model
+```
+aggs.df        pandas DataFrame, one row per aggregate, scalar columns only
+               (index = id; img_id + label locate the aggregate)
+aggs.labels    one integer label image per input image (uint8/uint16 when possible)
+aggs.imgs      source images (optional; used for display only)
+aggs.pixsizes, aggs.fnames
+```
+- **Masks are not stored per aggregate.** `aggs.mask(i)` is exactly
+  `labels[img_id] == label` inside the bounding box. This is exact, O(bounding box), and
+  keeps touching instances separate (USAMY `imgs_labeled`).
+  - `mask(i, crop=True, pad=k)` returns the bounding box plus `k` pixels, clipped to the
+    image.
+  - `masks(...)` returns several masks. `get_binary(...)` is the legacy name.
+- **Filtering returns a new `Aggs` that shares the image data:** `aggs[aggs.da > 50]`,
+  `aggs.query('da > 50 and Df < 2')`, `aggs.sort('Rg')`, `aggs.by_image(3)`, `aggs[2:10]`,
+  `aggs[[0, 4]]`.
+- **DataFrame-style access:**
+  - `aggs['da']`, `aggs.da`, `aggs.describe()`, `aggs.loc`, `aggs.iloc`, `len(aggs)`.
+  - `aggs['new'] = …` adds a column.
+  - Unknown attributes are forwarded to the DataFrame.
+- **Compatibility columns:** `aggs['centroid']` (row, col) and `aggs['bbox']` are
+  available as derived tuple columns.
+- **Display:** `repr` shows a summary and statistics; Jupyter shows an HTML summary plus
+  the table.
+- **Plotting:** `show()`, `gallery()`, `show_agg()`. `annotate=` accepts any of
+  `'centroid', 'id', 'Rg', 'da', 'dp', 'encl'`, and `dp_type='pcm'` selects `dp_pcm`.
+- **`aggs.to_napari()`** opens the image stack, aggregate labels and centroid points, with
+  every table column shown on hover. This is useful for very large datasets. napari is
+  already installed alongside micro-sam.
+- **Saving:** `aggs.save('data/aggs.pkl.gz', images=True)` writes one gzip file. Label
+  images compress to almost nothing (285 kB for the sample set without images, 20 MB with
+  images). Reload with `Aggs.load(path)`.
+- **Other helpers:**
+  - `aggs.to_excel(...)`.
+  - `Aggs.concat([a1, a2])` combines datasets.
+  - `Aggs.from_labels(imgs_labeled, ...)` builds an `Aggs` from label images.
+  - `aggs.match_detections(dets)` matches YOLO detections to aggregates.
+- **Image filters are now parameters:** `min_size`, `maxagg`, `remove_edge_aggs`,
+  `max_coverage=0.25`, `max_edge_frac=0.2`. Their behaviour is unchanged.
+
+### Columns
+`id, img_id, label, fname, pixsize, num_pixels, area, da, Rg, cx, cy, r0, c0, r1, c1,
+height, width, major_axis_length, minor_axis_length, aspect_ratio, eccentricity, solidity,
+feret_diameter_max, perimeter, circularity, encl_cx, encl_cy, encl_r, encl_d, sphericity, Df`
+
+Renamed or removed relative to the old `Aggs` / `analyze_binary`:
+- `area_scaled` → `area`.
+- `centroid` and `bbox` tuples → `cy, cx` and `r0, c0, r1, c1`. The tuples are still
+  available as derived columns.
+- `encl_c` → `encl_cx, encl_cy`.
+- `seed_local`, `object_id` → `label`.
+- `perimeter_p` was removed.
+- `analyze_binary`'s `rect`, `first_pixel` and `length` are replaced by the bounding-box
+  columns and the label images.
+
+---
+
+## 5. Values that differ from earlier versions
+
+Each affected function header has a **CHANGED** note. Comparisons below use the six sample
+images segmented with `seg_kmeans(v='v6.1')`.
+
+### Identical (verified)
+- **Aggregate table, compared with the old `Aggs` class:** `da`, `Rg`, `num_pixels`/`area`,
+  `height`, `width`, `eccentricity`, `aspect_ratio`, `major/minor_axis_length` and `Df` are
+  identical. Moments are now computed in a single vectorised pass.
+- **`pp.pcm`:** `dp_pcm` is identical to the old implementation on all 52 aggregates
+  (relative difference 0.0).
+- **`pp.edm_sbs`:** per-aggregate `dp_edm`/`sg_edm` are identical.
+- **`agg.seg_otsu`, `agg.bg_subtract`, `agg.rolling_ball_double`:** bit-identical output.
+
+### Changed definitions (in `agg/metrics.py`, used by `Aggs`)
+| Quantity | Before | Now | Effect on the sample images |
+|---|---|---|---|
+| `perimeter` | `max(dilation border count, midpoint length of skimage find_contours(...)[0])`. On a cropped mask, `[0]` was often an open fragment or a hole. | Outer contour through boundary-pixel centres + π (Steiner correction for the half-pixel inset). Holes are excluded. | Old values were too small for most large aggregates (by up to 3.6×). New values are within a few % of `skimage.measure.perimeter` (which also counts holes). |
+| `circularity` | Uses the old perimeter. | Uses the new perimeter. | Lower, typically by 1–90 % for complex aggregates. |
+| `encl_r`, `encl_d` | Distance from the bounding-box centre of the hull of `find_contours(...)[0]`. Not the minimum enclosing circle, and often a fragment. | True minimum enclosing circle (`cv2.minEnclosingCircle`) of the pixel centres + 0.5 px. | Old values were often far too small because only a contour fragment was used. |
+| `sphericity` | `da / encl_d` with the old `encl_d`. | Uses the new `encl_d`. | Lower; old values could exceed 1. |
+| `solidity` | `area / pixel count of skimage's convex image` (hull of pixel corners). | `area / number of pixel centres inside the hull of pixel centres` (Pick's theorem, exact). | +0.2 to +6.6 %. |
+| `feret_diameter_max` | skimage. | Maximum distance between hull vertices + 1 px. | Within ±0.8 %. |
+| Small-object filter | `remove_small_objects` with 4-connectivity. | 8-connected components (matching how aggregates are labelled). | Only affects diagonally connected fragments smaller than `min_size`. |
+
+### `agg.analyze_binary`
+It now returns `agg.Aggs`; it used to return a DataFrame from a separate, slower
+implementation. Compared with that old implementation:
+- **Aggregates are labelled with 8-connectivity.** The old code used `ndimage.label`'s
+  default 4-connectivity, which split diagonally touching pieces into separate aggregates.
+  The number and order of aggregates can therefore change.
+- **`aspect_ratio` is the major/minor axis ratio**, as in the old `Aggs` class. It used to
+  be the bounding-box length/width. `pp.pcm` with a non-simple `type` uses `aspect_ratio`.
+- `perimeter`, `encl_*`, `sphericity` and `circularity` change as in the table above.
+
+### Segmentation
+- **`agg.seg_kmeans`:**
+  - k-means is fitted on 200k sampled pixels (`n_init=10`), then refined on all pixels from
+    those centres. Masks differ from the old version in 0.002–0.06 % of pixels, along
+    aggregate boundaries (IoU 0.997).
+  - `feature_set` is only returned with `keep_features=True`, to save about 50 MB per image.
+- **`agg.seg_carboseg`** no longer reloads the module on every call. **`agg.seg_cnn`** is
+  now an alias for it; it was previously referenced but undefined.
+
+### Primary particles
+- **`pp.edm_sbs`:**
+  - The accumulated S curve is averaged over **aggregates**. It used to be divided by the
+    number of images, which changes `dp_edm_tot`/`sg_edm_tot`: 25.0 → 51.5 nm on the
+    sample set.
+  - The trailing-comma bug that stored `dp_edm`/`sg_edm` as 1-tuples is fixed.
+- **`pp.pcm`:**
+  - Aggregates with a NaN pixel size now get `dp_pcm = NaN`, and aggregates whose PCF has
+    a single point get `dp_pcm = da`. Both were previously left unset.
+  - It no longer creates a `data/` folder.
+  - Default options are found relative to the repo, not the working directory.
+  - It iterates over `Aggs.index`, so filtered tables work.
+- **`pp.hough_simple` / `pp.hough_kook2`** were ported from the obsolete list-of-dicts
+  format and now work with `agg.Aggs`.
+
+### Tools
+- **`tools.loghist`:** the fit compares the pdf at the geometric bin centres with all bins.
+  It used to use bin edges and drop a bin. It also ignores non-positive values.
+- **`tools.pcf`:** uses `numpy.random.Generator` (pass `rng=` for reproducibility).
+- **`tools.overlay_scale`:** the burned-in bar length is the largest 1/2/5 × 10ⁿ below
+  `frac` of the width.
+- **`tools.load_imgs`:**
+  - Files are sorted by name and read in parallel threads.
+  - With a `filenames` column, `pixsizes.csv` is matched by name.
+- **`tools.enhance_contrast`** and **`tools.write_images`** no longer modify the input list
+  in place.
+- **`tools.read_images`** converts with PIL `'L'` (luminance) rather than taking the first
+  RGB channel. This is the same for grayscale images.
+
+### microSAM (`agg/microsam.py`)
+`segment_usamy` returned instance label images whose **overlapping instances summed their
+labels**, creating spurious labels. They are now int32 images where later instances
+overwrite overlaps. With `return_instances=True` the tuple was also nested incorrectly. It
+now returns `(binaries, records, labels)`.
+
+---
+
+## 6. Speed
+
+Measured on this machine with the six 2240×1952 sample images (same inputs, before vs after):
+
+| Step | Before | After | Notes |
+|---|---|---|---|
+| `agg.seg_kmeans` (6 images) | 136 s | **19 s** (47 s with `n_jobs=1`) | Background fit by linear least squares instead of `curve_fit` (identical output); subsampled k-means initialisation; vectorised loops; images in parallel threads. |
+| `agg.seg_otsu` (6 images) | 112 s | **6.4 s** | Binary closing/opening with OpenCV (identical output); threads. |
+| Aggregate analysis (52 aggregates) | 5.0 s (`analyze_binary`), 3.5 s (`Aggs`) | **0.7 s** | Vectorised moments; OpenCV contours, hull and enclosing circle. |
+| `pp.pcm` (52 aggregates) | 42 s | **10 s** | FFT cross-correlation instead of the full pairwise-distance matrix; work on crops (identical output). |
+| `pp.edm_sbs` (52 aggregates) | 33 s | **1.0 s** | Distance map on crops; vectorised opening curve (identical output). |
+| `Aggs.get_binary` (all) | flood fill | direct label lookup | Exact and faster. |
+| Plotting 6 images with masks | slow; per-contour patches | ~0.3 s per page | One `PathCollection` per panel; display downsampling. |
+
+`seg_kmeans` and `seg_otsu` take `n_jobs` (default: up to 4 threads; `n_jobs=1` runs
+serially).
+
+---
+
+## 7. Other bug fixes
+- `imshow_binary0` crashed with `fast=True` and no mask; it also ignored `colors`.
+- `write_binary` raised a `TypeError` when given pixel sizes and leaked one figure per image.
+- `imshow_beside` never produced a side-by-side layout.
+- `Aggs.imshow()` failed with no arguments; `f_text` was ignored.
+- `Aggs.get_binary` used 4-connected flood fill (losing diagonal pieces), merged touching
+  `imgs_labeled` instances, and broke after filtering the table.
+- `detect_footer_scale` could not reach its black-footer fallback.
+- `seg_otsu` failed when `pixsizes` was a numpy array.
+- `main_usamy.py` used `plt` without importing it and called `pp.seg_usamy` from an empty
+  package.
+- `main_carboseg.py` called a non-existent `agg.carboseg.seg_cnn`.
+
+## 8. Not changed
+- The PCM normalisation term (`d_denominator` uses `row - d_max + 3` while the disk is
+  centred at `d_max + 3`) is unchanged, to keep PCM values identical. It may be worth
+  reviewing.
+- The skimage entropy filter (about 2.5 s per image) remains the main cost in `seg_kmeans`.
+  It is now hidden by threading across images.

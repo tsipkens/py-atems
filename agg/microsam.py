@@ -26,7 +26,7 @@ STANDALONE_CHECKPOINT = MODEL_DIR / "MicroSAM-seg\\PyTorch" / "microsam_standalo
 class GuidedOptions:
     # Aggregate settings, with configurable overlap and box-size guards.
     # Fallback defaults for direct calls to the segmentation function.
-    # For normal usamy runs, change settings in config_usamy.py instead.
+    # For normal usamy runs, change settings in config/usamy.yaml instead.
     window_size: int = 640
     large_box_fraction: float = 0.80
     large_roi_padding: float = 0.50
@@ -103,34 +103,7 @@ def _images(imgs, pixsizes):
     return imgs
 
 
-def _rgb(image):
-    """Preserve uint8 intensities; use the reference percentile scaling otherwise."""
-    image = np.asarray(image)
-    if image.ndim == 3 and image.shape[2] == 1:
-        image = image[:, :, 0]
-    if image.ndim not in (2, 3) or (image.ndim == 3 and image.shape[2] not in (3, 4)):
-        raise ValueError(f"Expected grayscale, RGB or RGBA image, got {image.shape}.")
-    if not image.size:
-        raise ValueError("Image must not be empty.")
-    if image.dtype != np.uint8:
-        values = image.astype(np.float32)
-        finite = np.isfinite(values)
-        if not finite.any():
-            raise ValueError("Image contains no finite values.")
-        low, high = np.percentile(values[finite], [1, 99])
-        if high <= low:
-            low, high = values[finite].min(), values[finite].max()
-        if high > low:
-            values = 255 * (np.clip(values, low, high) - low) / (high - low)
-            values[~finite] = 0
-            image = np.rint(values).astype(np.uint8)
-        else:
-            image = np.zeros(image.shape, dtype=np.uint8)
-    if image.ndim == 2:
-        image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
-    elif image.shape[2] == 4:
-        image = image[:, :, :3]
-    return np.ascontiguousarray(image)
+from tools.image import to_rgb as _rgb  # shared implementation (was duplicated here)
 
 
 class MicroSAM:
@@ -315,8 +288,14 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
     """usamy-seg: use existing YOLO detections as box prompts for MicroSAM.
 
     imgs_detect is the list returned by det.detect_yolo(imgs). Returns a list
-    of same-size boolean masks. With return_instances=True, returns
-    (imgs_binary, per_image_records). Records include individual full-size masks,
+    of same-size boolean masks and a list of instance label images:
+    (imgs_binary, imgs_labeled). With return_instances=True, returns
+    (imgs_binary, per_image_records, imgs_labeled).
+
+    CHANGED: imgs_labeled is now an int32 image where each accepted instance
+    has its own label (later instances overwrite overlaps). Previously
+    overlapping instances summed their labels into spurious values, and with
+    return_instances=True the tuple was nested incorrectly. Records include individual full-size masks,
     class/confidence, merged box, merge count, SAM score and acceptance status.
     Rejected detections remain in records with an empty mask and reason.
 
@@ -341,7 +320,7 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
         else:
             sizes = np.ones(len(boxes), dtype=np.int32)
         binary = np.zeros(shape, dtype=bool)
-        labeled = np.zeros(shape, dtype=bool)
+        labeled = np.zeros(shape, dtype=np.int32)
         image_records = []
         if len(boxes):
             if segmenter is None:
@@ -350,7 +329,8 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
         for box, score, class_id, size in zip(boxes, scores, classes, sizes):
             mask, sam_score, mode, status = _segment_aggregate(segmenter, rgb, box, opts)
             binary |= mask
-            labeled = labeled + mask * (np.max(labeled) + 1)
+            if mask.any():
+                labeled[mask] = labeled.max() + 1
             if return_instances:
                 image_records.append({
                     "mask": mask, "box": box.copy(), "class_id": int(class_id),
@@ -363,7 +343,7 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
         records.append(image_records)
     print("DONE.\n")
 
-    return (binaries, records, labels) if return_instances else binaries, labels
+    return (binaries, records, labels) if return_instances else (binaries, labels)
 
 
 def segment_standalone(imgs, pixsizes=None, *, checkpoint=None, model_type="vit_b",

@@ -1,0 +1,73 @@
+# Model and display settings for the microSAM/YGMAP (usamy) workflows.
+# AUTHOR: Ethan Xiong
+#
+# Loaded by config_usamy.py (import config_usamy as config), which exposes
+# each top-level key in upper case: config.DEVICE, config.YOLO, ...
+#
+# Usage:
+#   1. Set the image folder in the main_*.py script you plan to run.
+#   2. Adjust only the settings for that script here, then run it.
+#      - main_usamy.py: yolo, ygmap, pp_yolo and ygmap_pp
+#
+# For a checkpoint setting, null uses the default path noted below. Set a path
+# to use another compatible model; the model file must exist. The segmentation
+# modules define fallback defaults and validate these options.
+# YAML notes: null = None, true/false = True/False. Keep integers without a
+# decimal point (e.g. window_size: 640) since they are validated as int.
+
+device: null          # null selects CUDA when available; or "cuda" / "cpu"
+show_results: true
+
+# YGMAP-seg aggregate detector (det.detect_yolo). ONNX input size is fixed
+# at export.
+yolo:
+  confidence: 0.10
+  iou_threshold: 0.70
+  checkpoint_path: null   # null uses det/Config/detectV5.onnx
+
+# YGMAP-seg MicroSAM (agg.seg_usamy). null uses MSAM_512_V2.safe.pt.
+ygmap:
+  checkpoint: null
+  opts:
+    window_size: 2048
+    large_box_fraction: 0.80
+    large_roi_padding: 0.50
+    prompt_padding: 0.20
+    min_mask_area: 50
+    min_component_area: 100
+    min_component_fraction: 0.03
+    max_mask_fraction: 0.45
+    max_mask_to_prompt_ratio: 8.0
+    min_prompt_overlap: 0.01
+    apply_nmm: true
+    nmm_threshold: 0.90
+    nmm_max_size_difference_pct: 100.0   # null disables the size guard
+    preserve_contained_boxes: false
+
+# Standalone MicroSAM (main_microsam.py). null uses the standalone checkpoint.
+microsam:
+  checkpoint: null
+  opts:
+    mode: auto
+    use_tiling: true
+    tile_fraction: 0.25
+    halo_fraction: 1.0
+
+# Primary-particle detector (det.detect_usamy_pp).
+pp_yolo:
+  confidence: 0.10
+  iou_threshold: 0.70
+  checkpoint_path: null   # null uses det/Config/ppdetectV1.onnx
+
+# Primary-particle MicroSAM (pp.seg_usamy), a separate fine-tuned checkpoint.
+ygmap_pp:
+  checkpoint: null        # null uses MSAM_PP_V1.pt
+  opts:
+    window_size: 128
+    box_padding_fraction: 0.25
+    box_padding_pixels: 4
+    min_mask_area: 10
+    max_mask_to_box_ratio: 6.0
+    min_neighbors: 1
+    neighbor_padding_fraction: 0.35
+    neighbor_padding_pixels: 6

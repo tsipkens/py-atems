@@ -14,7 +14,7 @@ dependencies:
   - scikit-image
   - opencv
   - pillow
-  - tabulate
+  - ipywidgets  # optional: page through images in Jupyter (inline backend)
   - scikit-learn
   - albumentations
   - onnxruntime

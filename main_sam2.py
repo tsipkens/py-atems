@@ -1,17 +1,13 @@
 
-import numpy as np
+import matplotlib.pyplot as plt
 
 # Import custom modules
 import tools
-import agg, pp.pp as pp
-
-import matplotlib.pyplot as plt
+import agg
 
 
-# Load images from the 'images' directory
-# imgs, pixsizes, fns, _ = tools.load_imgs('images')
-
-imgs0, pixsizes, fns = tools.load_dm3('data_local\\marine23b\\MGO1-11A')
+# Load images from a folder of DM3/DM4 files
+imgs0, pixsizes, fns = tools.load_dm('data_local\\marine23b\\MGO1-11A')
 imgs = imgs0[0:25]
 
 
@@ -19,6 +15,5 @@ imgs = imgs0[0:25]
 binary = agg.seg_sam2(imgs, pixsizes)
 
 
-plt.subplots(figsize=(12,7))
-tools.imshow_binary2(imgs[0:len(binary)], binary)
+tools.show(imgs[0:len(binary)], binary, pixsizes=pixsizes)
 plt.show()
