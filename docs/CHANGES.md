@@ -71,7 +71,7 @@ Other cleanup:
 - The old cv2 scale bar was burned into the image pixels. The new **vector scale bar**
   automatically picks a length of 1, 2 or 5 × 10ⁿ nm (or µm).
 
-### `tools.show(imgs, masks=None, *, labels, idx, pixsizes, instances, detections, titles, per_page=9, ...)`
+### `tools.show(imgs, masks=None, *, labels, idx, pixsizes, instances, detections, titles, per_page=None, ...)`
 One call replaces the separate `imshow`/`imshow_binary`/… calls with different index
 ranges. It returns a **`Browser`** that pages through any number of images:
 
@@ -87,6 +87,13 @@ Arguments:
 - `instances` takes overlapping records, such as microSAM particles.
 - `detections` takes YOLO dicts.
 - `annotate=callback(ax, i)` adds custom layers.
+- `per_page` defaults to **4** images per page for `tools.show`, `Aggs.show` and the legacy
+  `imshow*` wrappers (24 crops for `Aggs.gallery`). Pass `per_page=9` for one call, or
+  `tools.set_plot_defaults(per_page=9)` to change it for the session (also
+  `gallery_per_page`).
+- In Jupyter and the VS Code interactive window, each page is rendered to a PNG and shown in
+  the widget. Previously the first call in a session could show only
+  `<Figure size ... with N Axes>`.
 
 Grids are downsampled for display (`max_px='auto'` gives 1600 px when there is more than
 one panel). `Browser.save` always re-renders at full resolution.
@@ -96,13 +103,37 @@ one panel). `Browser.save` always re-renders at full resolution.
 - The individual layers can be used directly: `add_image`, `add_masks`, `add_instances`,
   `add_circles`, `add_points`, `add_boxes`, `add_text`, `add_scalebar`, `add_detections`.
 
+### Label colours
+Images stay grayscale; only the mask/label colours are configurable.
+- **Default palette:** a colourblind-safe Okabe–Ito subset (reddish purple, blue, bluish
+  green, vermillion, sky blue). Orange, yellow and black are left out so labels don't clash
+  with the amber da and black Rg circles.
+- **Named palettes:** pass `colors=` to `tools.show`, `tools.draw`, `Aggs.show` or
+  `Aggs.gallery`:
+  - `'okabe_ito'`, `'tol_bright'`, `'tol_muted'`, `'legacy'` (the previous colours)
+  - any matplotlib colormap name (`'tab10'`, `'Set2'`, …)
+  - `'glasbey'` for many distinct colours (needs the optional `colorcet` package; falls back
+    to `tab20`)
+  - or an explicit list. `tools.palette(name)` returns the list.
+- **Colour by a value:** `aggs.show(color_by='da')` or `aggs.gallery(sort_by='da', color_by='da')`.
+  - Fills each aggregate through `value_cmap` (default `'viridis'`), with one shared scale
+    and a colorbar.
+  - `norm='log'` gives a log scale (sizes); `norm='centered'` gives a scale symmetric about 0,
+    for differences with a diverging map (`'berlin'`, `'vanimo'`, `'managua'`).
+  - `colorbar=False` hides the colorbar.
+  - `tools.show(imgs, labels=..., values=[{label: value}, ...])` does the same for any label
+    images.
+  - The yellow end of `viridis`, `cividis` and `plasma` is close to the amber da circle. For
+    figures where that matters, pass `annotate` without `'da'` or use a map without yellow
+    (e.g. `'cool'`).
+
 ### Publication export: `tools.save_fig(fig, 'fig.pdf' | '.svg' | '.png', dpi=300)`
 - **PDF/SVG/EPS:** images are embedded as rasters at **native resolution** (interpolation
   is switched to `'none'` while saving). Everything else stays vector, and text is kept as
   real text (`svg.fonttype='none'`, `pdf.fonttype=42`).
-- **Text labels use a translucent box instead of a stroke "halo".** Matplotlib's path
-  effects convert text to outlines in vector output. `add_text(..., halo=True)` is still
-  available if you want the halo.
+- **Text labels are plain text** (no box behind them, no stroke "halo"). Matplotlib's path
+  effects convert text to outlines in vector output. `add_text(..., box=True)` adds a
+  translucent box and `halo=True` a stroke if needed.
 - `Browser.save(path, page=…, items=[…])` and `Browser.save_pages(folder, fmt='pdf')` use
   `save_fig`.
 - File size: a 2240×1952 image adds about 3 MB to a PDF at native resolution. Use
@@ -116,8 +147,8 @@ one panel). `Browser.save` always re-renders at full resolution.
 ### Legacy names → new functions
 | Legacy | Now |
 |---|---|
-| `imshow`, `imshow2` | `show(..., per_page=24)`. Still accepts `imshow(imgs, idx)` and returns `(fig, axes)`. |
-| `imshow_binary`, `imshow_binary2` | `show(imgs, masks, per_page=24)`. Accepts `alpha` → `fill`, `colors` → `color`, and `pixsize=`. |
+| `imshow`, `imshow2` | `show(...)` (4 per page by default; `per_page=` accepted). Still accepts `imshow(imgs, idx)` and returns `(fig, axes)`. |
+| `imshow_binary`, `imshow_binary2` | `show(imgs, masks)`. Accepts `alpha` → `fill`, `colors` → `color`, and `pixsize=`. |
 | `imshow0`, `imshow_binary0` | `draw(ax, ...)` on the current or given axes. |
 | `imshow_beside` | Two-panel `Browser`. |
 | `imshow_yolo` | `show(..., detections=...)`. |
@@ -259,8 +290,14 @@ implementation. Compared with that old implementation:
   - With a `filenames` column, `pixsizes.csv` is matched by name.
 - **`tools.enhance_contrast`** and **`tools.write_images`** no longer modify the input list
   in place.
+- **Progress bars** (`tools.tqdm2`) write to stdout, like the `print` labels around them, so
+  they stay in order in Jupyter/VS Code. The threadpoolctl "Intel OpenMP and LLVM OpenMP"
+  warning from sklearn's KMeans is silenced in `agg.segment`.
 - **`tools.read_images`** converts with PIL `'L'` (luminance) rather than taking the first
   RGB channel. This is the same for grayscale images.
+- **Instance colours:** `tools.PALETTE` and `tools.PALETTE_RGB` now use the Okabe–Ito subset,
+  so per-aggregate and per-particle colours differ from earlier figures. Use
+  `colors='legacy'` for the old ones.
 
 ### microSAM (`agg/microsam.py`)
 `segment_usamy` returned instance label images whose **overlapping instances summed their

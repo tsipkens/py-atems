@@ -146,9 +146,9 @@ class Aggs:
         self.labels = []
 
         rows = []
-        it = tqdm(range(n)) if verbose else range(n)
         if verbose:
-            print('Analyzing aggregates:')
+            print('Analyzing aggregates:')  # before the bar, so it isn't split
+        it = tqdm(range(n)) if verbose else range(n)
         for ii in it:
             lab = _label_image(None if imgs_labeled is not None else src[ii],
                                src[ii] if imgs_labeled is not None else None,
@@ -366,8 +366,27 @@ class Aggs:
                 txt = txt + '.' + rows.class_name.astype(str).str[:3]
             tools.add_text(ax, x, y, txt, size=size)
 
+    @staticmethod
+    def _color_by(sub, color_by, value_cmap, norm, colorbar, kwargs):
+        """
+        Shared colour scale for color_by (over every aggregate in `sub`, so
+        colours compare across pages). Updates draw kwargs; returns the
+        Browser decorators and a rows -> {label: value} function.
+        """
+        if color_by is None:
+            return [], lambda rows: None
+        if color_by not in sub.df.columns:
+            raise KeyError(f'color_by: no column {color_by!r}.')
+        norm = tools.value_norm(sub.df[color_by].astype(float).values, norm)
+        kwargs.update(value_cmap=value_cmap, norm=norm)
+        kwargs.setdefault('fill', 0.4)
+        decorate = [tools.colorbar_decorator(norm, value_cmap, color_by)] if colorbar else []
+        return decorate, lambda rows: dict(zip(rows.label.values,
+                                               rows[color_by].astype(float).values))
+
     def show(self, idx=None, *, img_ids=None, annotate=DEFAULT_ANNOTATE, dp_type='',
-             scalebar=True, per_page=9, **kwargs):
+             scalebar=True, per_page=None, color_by=None, value_cmap='viridis', norm=None,
+             colorbar=True, **kwargs):
         """
         Page through the images containing these aggregates, with masks
         (one colour per aggregate) and annotations.
@@ -376,7 +395,12 @@ class Aggs:
         img_ids  : alternatively, image ids to show.
         annotate : any of 'centroid', 'id', 'Rg', 'da', 'dp', 'encl'.
         dp_type  : use column 'dp_<type>' for the dp circle (e.g. 'pcm').
-        **kwargs : passed to tools.Browser/tools.draw (fill, lw, panel_size, ...).
+        color_by : column to colour aggregates by (e.g. 'da', 'Df', 'dp_pcm'),
+                   with value_cmap ('viridis', 'cividis', 'plasma'; diverging
+                   'berlin'/'vanimo'/'managua' with norm='centered'), norm
+                   (None, 'log', 'centered') and a shared colorbar.
+        **kwargs : passed to tools.Browser/tools.draw (fill, lw, panel_size,
+                   colors='okabe_ito'/'tol_bright'/'glasbey'/..., ...).
         """
         sub = self if idx is None else self[np.atleast_1d(idx)]
         items = list(img_ids) if img_ids is not None else sub.img_ids
@@ -387,13 +411,15 @@ class Aggs:
         groups = {k: g for k, g in sub.df.groupby('img_id')}
         browser_kw = {k: kwargs.pop(k) for k in ('ncols', 'panel_size', 'page', 'interactive')
                       if k in kwargs}
+        per_page = tools.DEFAULTS['per_page'] if per_page is None else per_page
         max_px = kwargs.pop('max_px', 1600 if min(per_page, len(items)) > 1 else None)
+        decorate, values = self._color_by(sub, color_by, value_cmap, norm, colorbar, kwargs)
 
         def draw_item(ax, img_id, full_res=False):
             rows = groups.get(img_id, sub.df.iloc[:0])
             tools.draw(ax, self.image(img_id), labels=self.labels[img_id],
                        keep=rows.label.values, pixsize=self.pixsizes[img_id] if scalebar else None,
-                       max_px=None if full_res else max_px, **kwargs)
+                       max_px=None if full_res else max_px, values=values(rows), **kwargs)
             self._annotate(ax, rows, annotate, dp_col)
 
         def title(img_id):
@@ -401,11 +427,13 @@ class Aggs:
             name = f' · {os.path.basename(str(name))}' if name else ''
             return f'{img_id}{name} ({len(groups.get(img_id, []))})'
 
-        return tools.Browser(items, draw_item, per_page=per_page, title_fn=title, **browser_kw)
+        return tools.Browser(items, draw_item, per_page=per_page, title_fn=title,
+                             decorate=decorate, **browser_kw)
 
     def gallery(self, idx=None, *, sort_by=None, ascending=False, pad=20,
-                annotate=DEFAULT_ANNOTATE, dp_type='', per_page=24, title_cols=('da',),
-                scalebar=True, legend=False, **kwargs):
+                annotate=DEFAULT_ANNOTATE, dp_type='', per_page=None, title_cols=('da',),
+                scalebar=True, legend=False, color_by=None, value_cmap='viridis', norm=None,
+                colorbar=True, **kwargs):
         """
         Page through cropped aggregates (fast visual QA of many aggregates).
 
@@ -414,6 +442,7 @@ class Aggs:
         pad      : padding around the bounding box [px].
         title_cols: columns shown in each panel title.
         legend   : add a legend for the circles to each panel.
+        color_by : colour each aggregate by a column (see Aggs.show).
         """
         sub = self if idx is None else self[np.atleast_1d(idx)]
         if sort_by is not None:
@@ -424,6 +453,7 @@ class Aggs:
         dp_col = f'dp_{dp_type}' if dp_type else 'dp'
         browser_kw = {k: kwargs.pop(k) for k in ('ncols', 'panel_size', 'page', 'interactive')
                       if k in kwargs}
+        decorate, values = self._color_by(sub, color_by, value_cmap, norm, colorbar, kwargs)
         kwargs.setdefault('fill', 0.1)
 
         def draw_item(ax, i, full_res=False):
@@ -435,7 +465,8 @@ class Aggs:
             cr, cc = (r.r0 + r.r1) / 2, (r.c0 + r.c1) / 2
             window = (cr - half, cr + half, cc - half, cc + half)
             tools.draw(ax, self.image(img_id), labels=self.labels[img_id], keep=[r.label],
-                       window=window, pixsize=r.pixsize if scalebar else None, **kwargs)
+                       window=window, pixsize=r.pixsize if scalebar else None,
+                       values=values(row), **kwargs)
             self._annotate(ax, row, [a for a in annotate if a != 'id'], dp_col)
             if legend:
                 _circle_legend(ax, annotate, dp_col in row.columns)
@@ -445,8 +476,9 @@ class Aggs:
             vals = '  '.join(f'{c}={r[c]:.4g}' for c in title_cols if c in r)
             return f'{i}  {vals}'
 
+        per_page = tools.DEFAULTS['gallery_per_page'] if per_page is None else per_page
         return tools.Browser(list(sub.df.index), draw_item, per_page=per_page,
-                             title_fn=title, **browser_kw)
+                             title_fn=title, decorate=decorate, **browser_kw)
 
     def show_agg(self, idx=0, pad=50, dp_type='', legend=True, **kwargs):
         """One aggregate (or a few) cropped, with Rg/da/dp circles and a legend."""

@@ -171,7 +171,7 @@ def load_dm(fd, n=None, to_scale=True):
         img = np.asarray(f.Image, dtype=np.float32)
         if img.ndim != 2 or not np.isfinite(img).all():
             raise ValueError(f'{filename}: expected a finite 2D image.')
-        img -= img.min()
+        img = img - img.min()  # not in place: dm_lib may return a read-only buffer
         if to_scale and img.max() > 0:
             img = 255 * img / img.max()
         imgs.append(img.astype(np.uint8))

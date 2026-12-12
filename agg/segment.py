@@ -4,6 +4,7 @@ Aggregate segmentation methods. Each seg_* function takes a list of images
 """
 
 import os
+import warnings
 
 import numpy as np
 import cv2
@@ -19,6 +20,12 @@ except ImportError:
 
 import tools
 from tools.progress import tqdm2 as tqdm
+
+# sklearn's KMeans warns (via threadpoolctl) when Intel and LLVM OpenMP are both
+# loaded, e.g. MKL numpy/torch + sklearn. The conflict it describes is a Linux
+# issue; on this setup it only interrupts the progress bars.
+warnings.filterwarnings('ignore', message=r'(?s).*Intel OpenMP.*LLVM OpenMP',
+                        category=RuntimeWarning)
 
 __all__ = ['rolling_ball', 'rolling_ball_double', 'bg_subtract', 'seg_kmeans', 'seg_otsu',
            'seg_sam2', 'seg_microsam', 'seg_usamy', 'seg_carboseg', 'seg_cnn', 'seg_circles']

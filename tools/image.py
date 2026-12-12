@@ -10,8 +10,9 @@ import cv2
 
 # Default overlay colours (RGB, 0-255).
 MASK_RGB = (255, 0, 128)
-PALETTE_RGB = [(255, 0, 128), (30, 144, 255), (46, 204, 64), (162, 89, 255),
-               (0, 201, 167), (255, 94, 58)]  # matches tools.plot.PALETTE
+# Matches tools.plot.PALETTE (Okabe-Ito subset). CHANGED: previously
+# [(255,0,128), (30,144,255), (46,204,64), (162,89,255), (0,201,167), (255,94,58)].
+PALETTE_RGB = [(204, 121, 167), (0, 114, 178), (0, 158, 115), (213, 94, 0), (86, 180, 233)]
 
 
 def to_uint8(img, percentiles=(1, 99)):

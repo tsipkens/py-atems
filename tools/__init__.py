@@ -22,7 +22,8 @@ from .files import (load_config, load_imgs, detect_footer_scale, extract_scale_b
 from .metrics import Indexer, pcf, iou, compare_count
 from .plot import (show, draw, Browser, save_fig, resolve_idx, add_image, add_masks,
                    add_instances, add_paths, label_paths, add_circles, add_points, add_boxes,
-                   add_text, add_scalebar, add_detections, loghist, MASK_COLOR, PALETTE,
+                   add_text, add_scalebar, add_detections, loghist, palette, value_norm,
+                   value_colors, colorbar_decorator, set_plot_defaults, DEFAULTS, MASK_COLOR, PALETTE, PALETTES, OKABE_ITO,
                    ANNOT,
                    # legacy names
                    imshow, imshow0, imshow2, imshow_binary, imshow_binary0, imshow_binary2,

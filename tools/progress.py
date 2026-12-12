@@ -1,5 +1,7 @@
 """Console helpers: coloured progress bar and status text."""
 
+import sys
+
 from tqdm import tqdm
 
 # ANSI colour codes.
@@ -10,7 +12,16 @@ RESET = "\033[0m"
 
 
 class tqdm2(tqdm):
-    """tqdm with a compact coloured bar (blue while running, green when done)."""
+    """
+    tqdm with a compact coloured bar (blue while running, green when done).
+
+    Writes to stdout (tqdm's default is stderr) so bars stay in order with the
+    print() labels around them; Jupyter/VS Code interleave the two streams.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('file', sys.stdout)
+        super().__init__(*args, **kwargs)
 
     def format_meter(self, n, total, elapsed, **kwargs):
         if not total:
