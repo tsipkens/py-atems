@@ -181,6 +181,8 @@ class Aggs(LegacyAggsMixin):
             res.update(img_id=np.full(m, ii), label=np.arange(1, m + 1),
                        fname=[self.fnames[ii]] * m, pixsize=np.full(m, self.pixsizes[ii]))
             rows.append(pd.DataFrame(res))
+        if verbose:
+            print('DONE.\n')  # as the other stages (YOLO, uSAM, ...)
 
         df = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=COLUMNS[1:])
         df.insert(0, 'id', np.arange(len(df)))
