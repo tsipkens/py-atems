@@ -39,6 +39,7 @@ from .image import nice_length, scale_label
 # Style
 # ---------------------------------------------------------------------------
 MASK_COLOR = (1.0, 0.0, 0.5)  # default binary-mask colour (pink, as before)
+INSTANCE_MASK_COLOR = 'k'     # aggregate outline when instances (e.g. primaries) are overlaid
 
 # Named categorical palettes (all colourblind-safe except 'legacy').
 OKABE_ITO = ['#E69F00', '#56B4E9', '#009E73', '#F0E442', '#0072B2', '#D55E00', '#CC79A7',
@@ -414,14 +415,23 @@ def draw(ax, img, masks=None, labels=None, *, pixsize=None, window=None, keep=No
                  (one colour per instance, optionally only labels in `keep`).
     colors     : instance palette (list or name, see `palette`).
     values     : {label: value} to colour instances by value (value_cmap, norm).
-    instances  : list of overlapping instance records (see add_instances).
+    instances  : list of overlapping instance records (see add_instances),
+                 e.g. primary particles. With instances, the masks/labels are
+                 drawn in INSTANCE_MASK_COLOR (black) unless color/colors/values
+                 are given, so the aggregate outline does not clash with them.
     detections : YOLO detection dict; boxes: (N, 4) XYXY boxes.
     window     : (r0, r1, c0, c1) crop; max_px: display downsampling.
     """
     if img is None:  # no image -> draw the mask itself
         img = np.uint8(155 * ~(np.asarray(masks if masks is not None else labels) > 0) + 100)
     add_image(ax, img, cmap=cmap, window=window, max_px=max_px, vmin=vmin, vmax=vmax)
-    add_masks(ax, masks, labels, keep=keep, window=window, color=color, colors=colors,
+    mask_color, mask_colors = color, colors
+    if instances is not None and values is None:
+        if color is MASK_COLOR:
+            mask_color = INSTANCE_MASK_COLOR
+        if colors is None:
+            mask_colors = [INSTANCE_MASK_COLOR]
+    add_masks(ax, masks, labels, keep=keep, window=window, color=mask_color, colors=mask_colors,
               fill=fill, lw=lw, values=values, value_cmap=value_cmap, norm=norm)
     if instances is not None:
         add_instances(ax, instances, colors=colors)

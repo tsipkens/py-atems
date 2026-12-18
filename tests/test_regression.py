@@ -202,3 +202,43 @@ def test_show_smoke(sample, ref_kmeans, aggs, tmp_path):
     g.save(str(tmp_path / 'gallery.png'))
     import matplotlib.pyplot as plt
     plt.close('all')
+
+
+def test_dm_meta_tag_lookup():
+    """load_dm_meta tag matching for DM3 (dm_lib) and DM4 (ncempy-style) keys."""
+    from atems.tools import files
+    dm3 = {'root.ImageList.0.ImageData.Dimensions.0': '160',            # thumbnail
+           'root.ImageList.1.ImageTags.Microscope Info.Voltage': '100000.0',
+           'root.ImageList.1.ImageTags.Microscope Info.Indicated Magnification': '6000.0',
+           'root.ImageList.1.ImageTags.Session Info.Operator': '',
+           'root.ImageList.1.ImageTags.DataBar.Binning': '2'}
+    dm4 = {'.ImageList.2.ImageTags.Microscope Info.Voltage': 200000.0,
+           '.ImageList.2.ImageTags.Microscope Info.Operator': b'TS'}
+    spec = files.DM_META_TAGS
+    get = lambda t, col: files._convert(files._tag_value(t, spec[col][0]), spec[col][1])  # noqa: E731
+    assert get(dm3, 'voltage_kV') == 100.0 and get(dm3, 'mag') == 6000.0
+    assert get(dm3, 'binning') == 2 and get(dm3, 'operator') is None  # empty -> None
+    assert get(dm4, 'voltage_kV') == 200.0 and get(dm4, 'operator') == 'TS'  # fallback tag
+    assert get(dm4, 'mag') is None
+    assert files._convert('1491080264702.0', 'epoch_ms').year == 2017
+
+
+def test_draw_outline_black_with_instances():
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
+    from atems.tools import plot as tp
+    m = np.zeros((40, 40), bool)
+    m[5:30, 5:30] = True
+    rec = {'mask': np.ones((6, 6), bool), 'crop_box': [10, 10, 16, 16], 'status': 'accepted'}
+
+    def edge(**kw):
+        fig, ax = plt.subplots()
+        tp.draw(ax, np.zeros((40, 40)), **kw)
+        c = ax.collections[0].get_edgecolor()[0]
+        plt.close(fig)
+        return tuple(c)
+
+    assert edge(masks=m) == to_rgba(tp.MASK_COLOR)                     # pink as before
+    assert edge(masks=m, instances=[rec]) == to_rgba('k')              # black under primaries
+    assert edge(labels=m.astype(int), instances=[rec]) == to_rgba('k')
+    assert edge(masks=m, instances=[rec], color='b') == to_rgba('b')   # explicit colour wins

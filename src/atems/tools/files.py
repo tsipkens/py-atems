@@ -172,21 +172,12 @@ def load_dm(fd, n=None, to_scale=True):
     """
     from .. import dm_lib as dm
     print('Loading DM3/DM4 files:')
-    fns = sorted(fn for fn in os.listdir(fd) if os.path.splitext(fn)[1].lower() in DM_EXT)
-    selected = fns if n is None else [fns[i] for i in np.atleast_1d(n)]
-    factors = {'m': 1e9, 'mm': 1e6, 'um': 1e3, 'micron': 1e3, 'nm': 1.0, 'pm': 0.001,
-               'a': 0.1, 'å': 0.1, 'angstrom': 0.1}
+    selected = _dm_files(fd, n)
     pixsizes = np.zeros(len(selected))
     imgs = []
     for ii, filename in enumerate(tqdm2(selected)):
         f = dm.open_dm(os.path.join(fd, filename))
-        size, unit = f.pxsize
-        if isinstance(unit, bytes):
-            unit = unit.decode('utf-8')
-        unit = str(unit).strip().lower().replace('µ', 'u').replace('μ', 'u')
-        if unit not in factors:
-            raise ValueError(f'{filename}: unsupported spatial unit {unit!r}.')
-        pixsizes[ii] = float(size) * factors[unit]
+        pixsizes[ii] = _dm_pixsize(f, filename)
 
         img = np.asarray(f.Image, dtype=np.float32)
         if img.ndim != 2 or not np.isfinite(img).all():
@@ -197,6 +188,129 @@ def load_dm(fd, n=None, to_scale=True):
         imgs.append(img.astype(np.uint8))
     print('\n')
     return ImageSet(imgs, pixsizes, selected)
+
+
+_LENGTH_NM = {'m': 1e9, 'mm': 1e6, 'um': 1e3, 'micron': 1e3, 'nm': 1.0, 'pm': 0.001,
+              'a': 0.1, 'å': 0.1, 'angstrom': 0.1}
+
+
+def _dm_files(fd, n=None):
+    """Sorted DM3/DM4 file names in folder fd, optionally only indices n (as load_dm)."""
+    fns = sorted(fn for fn in os.listdir(fd) if os.path.splitext(fn)[1].lower() in DM_EXT)
+    return fns if n is None else [fns[i] for i in np.atleast_1d(n)]
+
+
+def _dm_pixsize(f, filename):
+    """nm/pixel from an open DM file (dm_lib.open_dm)."""
+    size, unit = f.pxsize
+    if isinstance(unit, bytes):
+        unit = unit.decode('utf-8')
+    unit = str(unit).strip().lower().replace('µ', 'u').replace('μ', 'u')
+    if unit not in _LENGTH_NM:
+        raise ValueError(f'{filename}: unsupported spatial unit {unit!r}.')
+    return float(size) * _LENGTH_NM[unit]
+
+
+# Imaging settings read by load_dm_meta: column -> (tag path endings to try, type).
+# Paths are matched on their end, so DM3 ('root.ImageList.1.ImageTags...') and
+# DM4/ncempy key prefixes both work.
+DM_META_TAGS = {
+    'voltage_kV':   (['Microscope Info.Voltage'], 'kV'),
+    'mag':          (['Microscope Info.Indicated Magnification'], float),
+    'mag_actual':   (['Microscope Info.Actual Magnification'], float),
+    'mode':         (['Microscope Info.Operation Mode', 'Microscope Info.Imaging Mode'], str),
+    'illumination': (['Microscope Info.Illumination Mode'], str),
+    'microscope':   (['Microscope Info.Name', 'Microscope Info.Microscope',
+                      'Session Info.Microscope'], str),
+    'camera':       (['DataBar.Device Name', 'Acquisition.Device.Name'], str),
+    'exposure_s':   (['DataBar.Exposure Time (s)',
+                      'Acquisition.Parameters.High Level.Exposure (s)'], float),
+    'binning':      (['DataBar.Binning'], int),
+    'date':         (['DataBar.Acquisition Date'], str),
+    'time':         (['DataBar.Acquisition Time'], str),
+    'acquired_utc': (['Acquisition.Frame.Sequence.Acquisition Start Time (epoch)'], 'epoch_ms'),
+    'operator':     (['Session Info.Operator', 'Microscope Info.Operator'], str),
+    'specimen':     (['Session Info.Specimen', 'Microscope Info.Specimen'], str),
+}
+
+
+def _tag_value(tags, endings):
+    """First non-empty tag whose key ends with one of `endings` (main image, not thumbnail)."""
+    for end in endings:
+        hits = [k for k in tags if str(k).endswith(end) and 'ImageTags' in str(k)]
+        for k in sorted(hits, reverse=True):  # highest ImageList index = the image
+            v = tags[k]
+            if isinstance(v, bytes):
+                v = v.decode('latin-1')
+            if v is not None and str(v).strip() != '':
+                return v
+    return None
+
+
+def _convert(v, kind):
+    if v is None:
+        return None
+    try:
+        if kind == 'kV':
+            return float(v) / 1000.0
+        if kind == 'epoch_ms':
+            return pd.Timestamp(float(v), unit='ms', tz='UTC')
+        if kind is str:
+            return str(v).strip()
+        return kind(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def load_dm_meta(fd, n=None, extra=None, tags=False):
+    """
+    Imaging settings from DM3/DM4 tags, one row per file (pandas DataFrame).
+
+    fd    : folder (files sorted and selected with n exactly as load_dm, so
+            row i belongs to image i), a single file, or a list of file paths.
+    extra : {column: tag path ending} for more tags, e.g.
+            {'cs_mm': 'Microscope Info.Cs(mm)'} (raw values).
+    tags  : also return the full tag dict per file: (df, [dict, ...]).
+
+    Columns: fname, pixsize (nm/px), width, height, voltage_kV, mag (indicated),
+    mag_actual, mode, illumination, microscope, camera, exposure_s, binning,
+    date, time (as written by DigitalMicrograph), acquired_utc (from the epoch
+    tag, if present), operator, specimen. Missing tags are None/NaN.
+
+        imgs, pixsizes, fns = tools.load_dm(fd)
+        info = tools.load_dm_meta(fd)
+        aggs.meta['images'] = info
+        aggs.df.join(info[['voltage_kV', 'mag']], on='img_id')   # per-aggregate
+    """
+    from .. import dm_lib as dm
+    if isinstance(fd, (str, os.PathLike)) and os.path.isdir(fd):
+        names = _dm_files(fd, n)
+        paths = [os.path.join(fd, x) for x in names]
+    else:
+        paths = [os.fspath(fd)] if isinstance(fd, (str, os.PathLike)) else [os.fspath(p) for p in fd]
+        if n is not None:
+            paths = [paths[i] for i in np.atleast_1d(n)]
+        names = paths
+    spec = dict(DM_META_TAGS)
+    spec.update({k: ([v], None) for k, v in (extra or {}).items()})
+
+    rows, all_tags = [], []
+    for name, path in zip(names, paths):
+        f = dm.open_dm(path)
+        t = dict(f.tags)
+        row = {'fname': name}
+        try:
+            row['pixsize'] = _dm_pixsize(f, name)
+        except (ValueError, KeyError, TypeError):
+            row['pixsize'] = np.nan
+        row['width'], row['height'] = f.width, f.height
+        for col, (endings, kind) in spec.items():
+            v = _tag_value(t, endings)
+            row[col] = v if kind is None else _convert(v, kind)
+        rows.append(row)
+        all_tags.append(t)
+    df = pd.DataFrame(rows)
+    return (df, all_tags) if tags else df
 
 
 def load_microscopy_images(fd):

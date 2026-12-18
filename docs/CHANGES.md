@@ -482,6 +482,10 @@ Plotting and browsing are now separate tools.
 - Removed: `Browser`, `per_page`, `gallery_per_page`, `page`, `interactive`, `.next()`,
   `.prev()`, `.goto()`, `.save_pages()` and `.open()`. The legacy `imshow*` wrappers ignore
   `per_page`. `ipywidgets` is no longer used.
+- **Aggregate outline with instances.** When `instances=` (e.g. uSAMY primary particles) are
+  drawn, the masks/labels now default to black (`tools.plot.INSTANCE_MASK_COLOR`) instead of
+  pink or the label palette, as in the viewer's Primaries mode. An explicit `color=`,
+  `colors=` or `values=` still wins.
 
 ### Browser viewer: `atems.view(...)`, `Aggs.view()` (`atems.viewer`)
 A local web page served from a background thread, for scrolling through many images quickly.
@@ -526,6 +530,30 @@ viewer.stop()
   working directory, or at `flags_path=`.
 - It uses the standard library only (`http.server`), listening on 127.0.0.1 from port 8765,
   or the next free port.
+- **`wait()` ignores stale pages.** Pages send the server's token with hello/ping/bye, so a tab
+  left open from an earlier viewer on the same port no longer keeps `wait()` from returning.
+
+### Imaging settings from DM files: `tools.load_dm_meta(fd)`
+`load_dm` keeps only the pixel size. `load_dm_meta` reads the other DM3/DM4 tags into a
+table, one row per file, in the same order as `load_dm(fd, n)`:
+
+```python
+imgs, pixsizes, fns = tools.load_dm(fd)
+info = tools.load_dm_meta(fd)                 # or a file / list of files
+aggs.meta['images'] = info                    # keep it with the results
+aggs.df.join(info[['voltage_kV', 'mag']], on='img_id')
+```
+
+- Columns: `fname`, `pixsize` (nm/px), `width`, `height`, `voltage_kV`, `mag` (indicated),
+  `mag_actual`, `mode`, `illumination`, `microscope`, `camera`, `exposure_s`, `binning`, `date`,
+  `time` (DigitalMicrograph's own strings; the date was day/month in the sample files),
+  `acquired_utc` (from the epoch tag), `operator`, `specimen`. Missing tags give None/NaN.
+- `extra={'cs_mm': 'Microscope Info.Cs(mm)'}` adds any tag by the end of its path;
+  `tags=True` also returns every file's full tag dict. The tag paths are in
+  `tools.DM_META_TAGS`. They are matched on their ending, so the DM3 reader's
+  `root.ImageList.1...` keys and ncempy's DM4 keys both work.
+- Checked on DM3 files from a Hitachi H7700 with an Orius camera. DM4 is untested, because
+  ncempy is not installed here.
 
 ---
 

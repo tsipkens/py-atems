@@ -327,10 +327,12 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlsplit(self.path).path
         if path in ('/hello', '/ping', '/bye'):
-            pid = self.rfile.read(int(self.headers.get('Content-Length', 0)))[:64].decode(
-                'ascii', 'replace').strip()
-            if pid:
-                (self.presence.gone if path == '/bye' else self.presence.seen)(pid)
+            # body: "<page id> <server token>"; pages left open from an earlier viewer
+            # on the same port send another (or no) token and are ignored.
+            body = self.rfile.read(int(self.headers.get('Content-Length', 0)))[:128].decode(
+                'ascii', 'replace').split()
+            if len(body) == 2 and body[1] == self.token:
+                (self.presence.gone if path == '/bye' else self.presence.seen)(body[0])
             return self._send(204, b'', 'text/plain')
         if path != '/flag':
             return self._json({'error': 'not found'}, 404)

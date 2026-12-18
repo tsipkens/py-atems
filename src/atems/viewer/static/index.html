@@ -535,11 +535,18 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- presence (lets viewer.wait() in Python return when the page closes) ----------
+// The server token ties this page to the server that served it: a tab left open after
+// that server stopped is ignored by a new viewer on the same port.
 const pageId = Math.random().toString(36).slice(2) + Date.now().toString(36);
-const say = (what) => fetch("/" + what, { method: "POST", body: pageId, keepalive: true }).catch(() => {});
-say("hello");
+let presenceBody = null;
+const say = (what) => presenceBody &&
+  fetch("/" + what, { method: "POST", body: presenceBody, keepalive: true }).catch(() => {});
+fetch("/_atems_viewer").then((r) => r.json()).then((j) => {
+  presenceBody = `${pageId} ${j.token}`;
+  say("hello");
+}).catch(() => {});
 setInterval(() => say("ping"), 20000);
-window.addEventListener("pagehide", () => navigator.sendBeacon("/bye", pageId));  // close/reload/navigate
+window.addEventListener("pagehide", () => presenceBody && navigator.sendBeacon("/bye", presenceBody));
 window.addEventListener("pageshow", (e) => { if (e.persisted) say("hello"); });   // back/forward cache
 
 setOpacity(opacity);

@@ -230,14 +230,19 @@ def test_wait_returns_when_pages_close(kw):
     import time
     v = atems.view([np.zeros((20, 30), np.uint8)], **kw)
     v.presence.grace = 0.5
-    say = lambda what, pid: urllib.request.urlopen(  # noqa: E731
-        urllib.request.Request(v.url + what, data=pid.encode(), method='POST'), timeout=5)
+    token = json.loads(_get(v.url + '_atems_viewer')[1])['token']
+    post = lambda what, body: urllib.request.urlopen(  # noqa: E731
+        urllib.request.Request(v.url + what, data=body.encode(), method='POST'), timeout=5)
+    say = lambda what, pid: post(what, f'{pid} {token}')  # noqa: E731
     done = []
     t = threading.Thread(target=lambda: done.append(v.wait()))
     t.start()
     try:
         time.sleep(1.0)
         assert t.is_alive()                      # no page opened yet -> keeps waiting
+        post('hello', 'old')                     # a tab left from an earlier viewer (no token)
+        post('hello', 'old2 0123456789abcdef')   # ... or another server's token
+        assert not v.presence.pages
         say('hello', 'a')
         say('hello', 'b')                        # a second tab / notebook frame
         say('bye', 'a')
