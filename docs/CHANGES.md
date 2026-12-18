@@ -78,6 +78,10 @@ Other cleanup:
 - The old cv2 scale bar was burned into the image pixels. The new **vector scale bar**
   automatically picks a length of 1, 2 or 5 × 10ⁿ nm (or µm).
 
+> **Later:** the paged `Browser` described below was replaced by a static `Grid`
+> (no paging, no GUI or widget navigation), and browsing moved to a web viewer.
+> See [section 10](#10-static-figures-and-the-browser-viewer).
+
 ### `tools.show(imgs, masks=None, *, labels, idx, pixsizes, instances, detections, titles, per_page=None, ...)`
 One call replaces the separate `imshow`/`imshow_binary`/… calls with different index
 ranges. It returns a **`Browser`** that pages through any number of images:
@@ -458,3 +462,52 @@ limited to the current API. `from atems.legacy import tools, agg, pp` gives view
   `imgs_binary`); the DataFrame mask helper is in `atems.legacy.agg`.
 - To retire the legacy layer: move scripts to `from atems import ...` and the new return
   types, then delete `src/atems/legacy/` and the `LegacyAggsMixin` base of `Aggs`.
+
+---
+
+## 10. Static figures and the browser viewer
+
+Plotting and browsing are now separate tools.
+
+### Static figures: `tools.show`, `Aggs.show`, `Aggs.gallery` → `tools.Grid`
+- One ordinary matplotlib figure with one panel per item. There is no paging, slider, ipywidgets
+  or GUI key and mouse handling.
+- At most **20 panels** (`tools.DEFAULTS['max_panels']`). Pass `max_panels=` for one call or
+  `tools.set_plot_defaults(max_panels=30)` for the session. Choose items with `idx=` (or
+  `img_ids=` for `Aggs.show`). With more items, the first 20 are drawn and a message
+  points to the viewer.
+- The returned `Grid` has `.fig`, `.axes`, `.items`, `.render(items=...)` and
+  `.save(path, items=...)`. Saving re-renders at full resolution, with vector
+  annotations in PDF/SVG.
+- Removed: `Browser`, `per_page`, `gallery_per_page`, `page`, `interactive`, `.next()`,
+  `.prev()`, `.goto()`, `.save_pages()` and `.open()`. The legacy `imshow*` wrappers ignore
+  `per_page`. `ipywidgets` is no longer used.
+
+### Browser viewer: `atems.view(...)`, `Aggs.view()` (`atems.viewer`)
+A local web page served from a background thread, for scrolling through many images quickly.
+
+```python
+viewer = atems.view(imgs, seg, pixsizes=pixsizes, names=fns)  # or atems.view(tools.load_imgs(...), seg)
+viewer = aggs.view()            # colour per aggregate; aggs[aggs.da > 50].view() masks only those
+viewer.show()                   # embed in the notebook (IFrame), or open viewer.url
+viewer.flagged_indices          # flagged images (img_id for aggs.view)
+bad = viewer.wait()             # block until the page is closed, then stop (scripts)
+viewer.stop()
+```
+
+- **Inputs.** Images can be arrays or file paths (TIFF/PNG/JPG/NPY, any dtype). Masks can be
+  arrays, paths, `None` or a `SegResult`. Binary masks are drawn in one colour and label
+  images with one colour per label. Pixel sizes give a scale bar that adapts to the zoom
+  (1/2/5 × 10ⁿ).
+- **Keys.** `←/→` navigate (with `Shift`, the next flagged image), `g` jumps, `f` flags,
+  `m` toggles the mask, `[ ]` change the fill opacity, `o` toggles the mask outlines (with an
+  opacity slider), `s` toggles the scale bar, the mouse
+  wheel zooms and dragging pans (full resolution loads when zoomed in), `l` locks the view
+  across images, `t` toggles the thumbnail strip, and `?` shows help.
+- **Speed.** Images are converted to ~1000 px JPEG previews and palette-PNG masks on demand,
+  cached on disk (`%TEMP%/atems_viewer_cache`, cleared with `atems.viewer.clear_cache()`),
+  and pre-warmed in a thread pool. Neighbouring images are prefetched.
+- **Flags** are saved at once to `flags.json`: next to the image files if known, else in the
+  working directory, or at `flags_path=`.
+- It uses the standard library only (`http.server`), listening on 127.0.0.1 from port 8765,
+  or the next free port.

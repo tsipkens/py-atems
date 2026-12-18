@@ -1,0 +1,193 @@
+"""Browser viewer (atems.view / Aggs.view): endpoints, masks, flags, inputs."""
+
+import io
+import json
+import os
+import urllib.error
+import urllib.request
+
+import numpy as np
+import pytest
+from PIL import Image
+
+import atems
+from atems import agg, viewer as atems_viewer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _get(url, data=None):
+    req = urllib.request.Request(url, data=None if data is None else json.dumps(data).encode(),
+                                 headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.headers.get('Content-Type'), r.read()
+
+
+@pytest.fixture(scope='module')
+def aggs(sample, ref_kmeans):
+    imgs, pixsizes, fns = sample
+    return agg.Aggs(ref_kmeans, pixsizes, imgs, fns, verbose=False)
+
+
+@pytest.fixture
+def kw(tmp_path):
+    return dict(flags_path=str(tmp_path / 'flags.json'), cache_dir=str(tmp_path / 'cache'),
+                prewarm=False)
+
+
+def test_view_arrays_and_flags(sample, ref_kmeans, kw):
+    imgs, pixsizes, fns = sample
+    v = atems.view(imgs, ref_kmeans, pixsizes=pixsizes, names=fns, **kw)
+    try:
+        ct, body = _get(v.url)
+        assert ct.startswith('text/html') and b'atems viewer' in body
+        idx = json.loads(_get(v.url + 'index')[1])
+        assert len(idx) == len(imgs) and all(x['has_mask'] for x in idx)
+        assert (idx[0]['h'], idx[0]['w']) == imgs[0].shape
+        assert idx[0]['name'] == os.path.splitext(os.path.basename(fns[0]))[0]
+        assert idx[0]['pixsize'] == pytest.approx(pixsizes[0])
+
+        for q, ct_want in [('', 'image/jpeg'), ('?thumb=1', 'image/jpeg'),
+                           ('?full=1', 'image/jpeg')]:
+            ct, body = _get(f'{v.url}img/1{q}')
+            assert ct == ct_want and len(body) > 1000
+        im = Image.open(io.BytesIO(_get(v.url + 'img/1?full=1')[1]))
+        assert im.size == imgs[1].shape[::-1]
+
+        m = Image.open(io.BytesIO(_get(v.url + 'mask/1?full=1')[1]))
+        a = np.asarray(m)
+        assert m.mode == 'P' and m.info.get('transparency') == 0
+        assert a.shape == ref_kmeans[1].shape and set(np.unique(a)) <= {0, 1}
+        assert np.array_equal(a > 0, ref_kmeans[1] > 0)
+
+        _get(v.url + 'flag', {'i': 2, 'flag': True})
+        _get(v.url + 'flag', {'i': 4, 'flag': True})
+        _get(v.url + 'flag', {'i': 4, 'flag': False})
+        assert v.flagged_indices == [2]
+        with open(kw['flags_path']) as f:
+            assert json.load(f) == {idx[2]['name']: True}
+
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _get(v.url + 'img/99')
+        assert e.value.code == 404
+    finally:
+        v.stop()
+
+    # flags persist across sessions
+    v2 = atems.view(imgs, ref_kmeans, names=fns, **kw)
+    try:
+        assert v2.flagged_indices == [2]
+    finally:
+        v2.stop()
+
+
+def test_aggs_view_labels_and_subset(aggs, kw):
+    v = aggs.view(**kw)
+    try:
+        idx = json.loads(_get(v.url + 'index')[1])
+        assert len(idx) == len(aggs.labels)
+        a = np.asarray(Image.open(io.BytesIO(_get(v.url + 'mask/0?full=1')[1])))
+        assert a.max() == aggs.labels[0].max()  # one colour index per aggregate
+    finally:
+        v.stop()
+
+    # outlines: same colours, only boundary pixels, 2 px wide, touching labels separated
+    lab = np.zeros((40, 60), np.uint8)
+    lab[5:35, 5:30], lab[5:35, 30:55] = 1, 2
+    o = np.asarray(Image.open(io.BytesIO(atems_viewer.convert.encode_outline(lab, None, 2))))
+    assert set(np.unique(o)) == {0, 1, 2}
+    assert o[20, 5] == o[20, 6] == 1 and o[20, 7] == 0 and o[20, 17] == 0  # 2 px ring
+    assert o[20, 28] == o[20, 29] == 1 and o[20, 30] == o[20, 31] == 2     # shared edge
+    v = aggs.view(**kw)
+    try:
+        ct, body = _get(v.url + 'outline/0')
+        assert ct == 'image/png' and len(body) > 100
+    finally:
+        v.stop()
+
+    big = aggs[aggs.da > aggs.da.median()]
+    v = big.view(img_ids=[0], **kw)
+    try:
+        a = np.asarray(Image.open(io.BytesIO(_get(v.url + 'mask/0?full=1')[1])))
+        kept = set(big.df.label[big.df.img_id == 0])
+        assert set(np.unique(a)) - {0} == kept  # labels <= 255 map to themselves
+        _get(v.url + 'flag', {'i': 0, 'flag': True})
+        assert v.flagged_indices == [0]
+    finally:
+        v.stop()
+
+
+def test_view_paths_dtypes_missing_masks(tmp_path, kw):
+    paths = sorted(os.path.join(ROOT, 'images', f) for f in os.listdir(os.path.join(ROOT, 'images'))
+                   if f.lower().endswith('.tif'))[:2]
+    mpath = str(tmp_path / 'm.png')
+    Image.fromarray(np.pad(np.full((50, 50), 255, np.uint8), 100)).save(mpath)
+    img16 = (np.random.default_rng(0).random((60, 90)) * 4000).astype(np.uint16)
+    imgf = np.random.default_rng(1).normal(size=(60, 90)).astype(np.float32)
+    v = atems.view(paths + [img16, imgf], [mpath, None, np.zeros((60, 90), bool), None], **kw)
+    try:
+        idx = json.loads(_get(v.url + 'index')[1])
+        assert [x['has_mask'] for x in idx] == [True, False, True, False]
+        assert idx[0]['name'] == os.path.splitext(os.path.basename(paths[0]))[0]
+        assert idx[2]['name'] == 'img_0002' and idx[0]['pixsize'] is None
+        for i in range(4):
+            assert _get(f'{v.url}img/{i}')[0] == 'image/jpeg'
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _get(v.url + 'mask/1')
+        assert e.value.code == 404
+    finally:
+        v.stop()
+
+
+def test_port_in_use_is_skipped(kw):
+    import socket
+    s = socket.socket()
+    s.bind(('0.0.0.0', 0))  # wildcard listener, like `python -m http.server`
+    s.listen()
+    port = s.getsockname()[1]
+    try:
+        v = atems.view([np.zeros((20, 30), np.uint8)], port=port, **kw)
+        try:
+            assert v.url != f'http://127.0.0.1:{port}/'
+            assert json.loads(_get(v.url + 'index')[1])[0]['w'] == 30
+        finally:
+            v.stop()
+    finally:
+        s.close()
+
+
+def test_clear_cache(tmp_path):
+    d = tmp_path / 'c'
+    d.mkdir()
+    (d / 'x').write_text('1')
+    atems_viewer.clear_cache(str(d))
+    assert not d.exists()
+
+
+def test_wait_returns_when_pages_close(kw):
+    import threading
+    import time
+    v = atems.view([np.zeros((20, 30), np.uint8)], **kw)
+    v.presence.grace = 0.5
+    say = lambda what, pid: urllib.request.urlopen(  # noqa: E731
+        urllib.request.Request(v.url + what, data=pid.encode(), method='POST'), timeout=5)
+    done = []
+    t = threading.Thread(target=lambda: done.append(v.wait()))
+    t.start()
+    try:
+        time.sleep(1.0)
+        assert t.is_alive()                      # no page opened yet -> keeps waiting
+        say('hello', 'a')
+        say('hello', 'b')                        # a second tab / notebook frame
+        say('bye', 'a')
+        time.sleep(1.0)
+        assert t.is_alive()                      # 'b' still open
+        say('bye', 'b')
+        say('hello', 'b2')                       # reload within the grace period
+        time.sleep(1.0)
+        assert t.is_alive()
+        say('bye', 'b2')                         # really closed
+        t.join(timeout=5)
+        assert not t.is_alive() and done == [[]] and not v.running
+    finally:
+        v.stop()

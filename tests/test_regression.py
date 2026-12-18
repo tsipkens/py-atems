@@ -168,7 +168,7 @@ def test_segresult_api(sample, ref_kmeans):
     seg2 = agg.SegResult([l > 0 for l in lab], labeled=lab)
     a2 = agg.Aggs(seg2, pixsizes, imgs, fns, verbose=False)
     assert len(a2) == 2
-    b = tools.show(imgs, seg2, interactive=False)  # SegResult accepted by show
+    b = tools.show(imgs, seg2)  # SegResult accepted by show
     import matplotlib.pyplot as plt
     plt.close(b.fig)
 
@@ -194,9 +194,11 @@ def test_aggs_copy_assign_meta(aggs):
 # -- plotting smoke tests ----------------------------------------------------------------
 def test_show_smoke(sample, ref_kmeans, aggs, tmp_path):
     imgs, pixsizes, _ = sample
-    b = tools.show(imgs, ref_kmeans, pixsizes=pixsizes, interactive=False)
+    b = tools.show(imgs, ref_kmeans, pixsizes=pixsizes)
+    assert len(b.items) == len(imgs) and len(b.axes) >= len(imgs)  # one figure, no paging
     b.save(str(tmp_path / 'page.png'))
-    g = aggs.gallery(sort_by='da', per_page=4, interactive=False)
+    g = aggs.gallery(sort_by='da', max_panels=4)
+    assert len(g.items) == 4
     g.save(str(tmp_path / 'gallery.png'))
     import matplotlib.pyplot as plt
     plt.close('all')

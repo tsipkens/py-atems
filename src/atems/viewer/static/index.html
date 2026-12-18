@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>atems viewer</title>
+<style>
+  /* Theme: aerosol icon project, dark (Ink #0B1220, Particle Blue, Outfit if installed) */
+  :root {
+    --opacity: 0.2; --ooutline: 0.6; --strip: 118px;
+    --bg: #0B1220; --surface: #111B2E; --ink: #F2F5FA; --muted: #9AA4B5; --line: #1E2A40;
+    --hover: #16233B; --sel: #15284B; --accent: #5C8DFF; --accent-ink: #0B1220;
+    --flag: #F5B700; --pill: #000000; --thumb: #F5F5F5; --stage: #05080F;
+    --stroke: 1.25pt;
+    --font: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 400 14px / 1.4 var(--font); -webkit-font-smoothing: antialiased;
+    overflow: clip; }   /* clip: not scrollable even by script */
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #app { display: flex; flex-direction: column; height: 100%; width: 100%; overflow: clip; }
+
+  /* ---------- header ---------- */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 9px 16px;
+    background: var(--bg); border-bottom: var(--stroke) solid var(--line); white-space: nowrap;
+    min-width: 0; }
+  header .grow { flex: 1; }
+  .group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .group + .group { padding-left: 16px; border-left: var(--stroke) solid var(--line); }
+  .title { min-width: 0; }
+  .pos { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px;
+    padding: 3px 10px; border: var(--stroke) solid var(--line); border-radius: 99px; }
+  .name { font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .badge { font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 99px; }
+  .badge.flag { background: var(--flag); color: #0B1220; }
+  .badge.hidden { display: none; }
+  .count { color: var(--muted); font-size: 13px; }
+
+  /* toggle chips (checkbox inside; filled when on, like the site's chips) */
+  .chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px;
+    border-radius: 99px; border: var(--stroke) solid var(--line); color: var(--muted);
+    cursor: pointer; user-select: none; transition: background 0.12s, color 0.12s; }
+  .chip:hover { background: var(--hover); color: var(--ink); }
+  .chip input { position: absolute; opacity: 0; pointer-events: none; }
+  .chip:has(input:checked) { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .chip:has(input:checked) kbd { color: var(--bg); border-color: color-mix(in srgb, var(--bg) 35%, transparent); }
+  .chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* sliders: pill track, round light thumb (as on the icon site) */
+  .slider { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  input[type="range"] { -webkit-appearance: none; appearance: none; width: 84px; height: 20px;
+    margin: 0; background: none; cursor: pointer; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 12px; border-radius: 99px;
+    border: var(--stroke) solid var(--line); background: var(--pill); }
+  input[type="range"]::-moz-range-track { height: 12px; box-sizing: border-box; border-radius: 99px;
+    border: var(--stroke) solid var(--line); background: var(--pill); }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px;
+    margin-top: calc(-3px - var(--stroke)); border: 0; border-radius: 50%; background: var(--thumb); }
+  input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%;
+    background: var(--thumb); }
+
+  /* buttons */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 32px;
+    padding: 0 14px; border: var(--stroke) solid var(--line); border-radius: 10px;
+    background: var(--bg); color: var(--ink); cursor: pointer; font-size: 14px;
+    transition: background 0.12s, border-color 0.12s; }
+  .btn:hover { background: var(--hover); }
+  .btn.icon { width: 32px; padding: 0; font-weight: 500; }
+  .btn.on { background: var(--flag); border-color: var(--flag); color: #0B1220; font-weight: 500; }
+  .btn.on kbd { color: #0B1220; border-color: #0B122055; }
+  .btn.on:hover { background: color-mix(in srgb, var(--flag) 88%, #000); }
+  kbd { font: 500 11px / 1 var(--font); color: var(--muted); padding: 2px 5px;
+    border: var(--stroke) solid var(--line); border-radius: 5px; }
+
+  /* ---------- image stage ---------- */
+  #view { position: relative; flex: 1; overflow: hidden; cursor: grab; background: var(--stage); }
+  #view.dragging { cursor: grabbing; }
+  #layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+  #layer img { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    user-select: none; -webkit-user-drag: none; pointer-events: none; }
+  #mask { opacity: var(--opacity); }
+  #outline { opacity: var(--ooutline); }
+  #layer.pixelated img { image-rendering: pixelated; }
+  #layer.nomask #mask, #layer.nomask #outline { display: none; }
+  #scalebar { position: absolute; left: 16px; bottom: 14px; color: #fff; font-size: 16px;
+    font-weight: 600; text-align: center; pointer-events: none;
+    text-shadow: 0 0 3px #000, 0 0 2px #000; }       /* faint halo: legible if over the image */
+  #scalebar .bar { height: 6px; background: #fff; margin: 0 auto 4px; box-shadow: 0 0 3px #000; }
+  #scalebar.hidden { display: none; }
+  #status { position: absolute; right: 12px; bottom: 12px; padding: 4px 10px; border-radius: 99px;
+    background: color-mix(in srgb, var(--bg) 80%, transparent); border: var(--stroke) solid var(--line);
+    font-size: 12px; color: var(--muted); pointer-events: none; font-variant-numeric: tabular-nums; }
+  #status:empty { display: none; }
+
+  /* ---------- thumbnail strip ---------- */
+  #strip { position: relative; height: var(--strip); display: flex; gap: 8px; overflow-x: auto;
+    overflow-y: hidden; padding: 8px 12px; background: var(--bg); border-top: var(--stroke) solid var(--line);
+    scrollbar-color: var(--line) transparent; }
+  #strip.hidden { display: none; }
+  .th { position: relative; flex: 0 0 auto; height: 100%; padding: 3px; cursor: pointer;
+    border: var(--stroke) solid var(--line); border-radius: 8px; background: var(--surface);
+    transition: background 0.12s, border-color 0.12s; }
+  .th:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .th img { height: calc(100% - 16px); display: block; border-radius: 5px; }
+  .th span { display: block; font-size: 11px; color: var(--muted); max-width: 140px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; padding: 1px 2px 0; text-align: center; }
+  .th.cur { border-color: var(--accent); background: var(--sel); }
+  .th.cur span { color: var(--ink); }
+  .th.flag::after { content: ""; position: absolute; top: 7px; right: 7px; width: 10px; height: 10px;
+    border-radius: 50%; background: var(--flag); box-shadow: 0 0 0 2px var(--bg); }
+  .th.flag { border-color: var(--flag); }
+  .th.cur.flag { border-color: var(--accent); }
+
+  /* ---------- help ---------- */
+  #help { position: absolute; top: 12px; right: 12px; background: var(--surface); color: var(--ink);
+    border: var(--stroke) solid var(--line); border-radius: 14px; padding: 14px 18px; display: none;
+    z-index: 10; line-height: 1.9; font-size: 13px; box-shadow: 0 24px 48px -24px #000; }
+  #help.show { display: block; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="group title">
+      <span id="pos" class="pos">–</span>
+      <span id="name" class="name">loading…</span>
+      <span id="flagbadge" class="badge flag hidden">flagged</span>
+    </div>
+    <span class="grow"></span>
+    <div class="group">
+      <label class="chip"><input type="checkbox" id="showmask" checked> Mask <kbd>m</kbd></label>
+      <label class="slider">Fill <input type="range" id="opacity" min="0" max="1" step="0.05" value="0.2"></label>
+      <label class="slider">Outline <kbd>o</kbd> <input type="range" id="ooutline" min="0" max="1" step="0.05" value="0.6"></label>
+    </div>
+    <div class="group">
+      <label class="chip"><input type="checkbox" id="lockview"> Lock view <kbd>l</kbd></label>
+      <span id="nflag" class="count">0 flagged</span>
+      <button id="flagbtn" class="btn">Flag <kbd>f</kbd></button>
+      <button id="helpbtn" class="btn icon" title="Keyboard shortcuts">?</button>
+    </div>
+  </header>
+  <div id="view">
+    <div id="layer"><img id="base" alt=""><img id="mask" alt=""><img id="outline" alt=""></div>
+    <div id="scalebar" class="hidden"><div class="bar"></div><span></span></div>
+    <div id="status"></div>
+    <div id="help">
+      <kbd>←</kbd>/<kbd>→</kbd> (or <kbd>a</kbd>/<kbd>d</kbd>) previous / next<br>
+      <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> previous / next flagged<br>
+      <kbd>Home</kbd>/<kbd>End</kbd> first / last<br>
+      <kbd>g</kbd> jump to number or name<br>
+      <kbd>f</kbd> toggle flag<br>
+      <kbd>m</kbd> toggle mask (fill + outline), <kbd>[</kbd>/<kbd>]</kbd> fill opacity<br>
+      <kbd>o</kbd> toggle outline (slider sets its opacity)<br>
+      <kbd>s</kbd> toggle scale bar<br>
+      wheel / <kbd>+</kbd>/<kbd>-</kbd> zoom, drag to pan, <kbd>0</kbd> or double-click to fit<br>
+      <kbd>l</kbd> lock view (keep zoom/pan between images)<br>
+      <kbd>t</kbd> toggle thumbnail strip, <kbd>r</kbd> reload index<br>
+      <kbd>?</kbd> this help
+    </div>
+  </div>
+  <div id="strip"></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const view = $("view"), layer = $("layer"), base = $("base"), mask = $("mask"), strip = $("strip");
+const outline = $("outline");
+
+let items = [], cur = 0, fullLoaded = false;
+let showMask = true, opacity = 0.2, locked = false, showScale = true;
+let oOpacity = 0.6, oLast = 0.6;            // outline opacity (o toggles 0 <-> last)
+let vs = { s: 1, tx: 0, ty: 0 };            // view transform (scale relative to full-res pixels)
+const keep = new Map();                     // prefetch Image objects (prevents GC/cancel)
+
+const imgURL = (it, q = "") => `/img/${it.i}?v=${it.v}${q}`;
+const maskURL = (it, q = "") => `/mask/${it.i}?v=${it.mv}${q}`;
+const outlineURL = (it, q = "") => `/outline/${it.i}?v=${it.mv}${q}`;
+
+// ---------- data ----------
+async function loadIndex() {
+  const r = await fetch("/index");
+  items = await r.json();
+  buildStrip();
+  const h = parseInt(location.hash.slice(1));
+  go(Number.isFinite(h) ? h : cur, true);
+}
+
+function buildStrip() {
+  strip.innerHTML = "";
+  for (const it of items) {
+    const d = document.createElement("div");
+    d.className = "th" + (it.flag ? " flag" : "");
+    d.title = `${it.i}: ${it.name}`;
+    d.innerHTML = `<img loading="lazy" decoding="async" src="${imgURL(it, "&thumb=1")}"><span>${it.i} ${it.name}</span>`;
+    d.onclick = () => go(it.i);
+    strip.appendChild(d);
+  }
+  updateFlagCount();
+}
+
+// ---------- navigation ----------
+function go(i, force = false) {
+  if (!items.length) return;
+  i = Math.max(0, Math.min(items.length - 1, i));
+  if (i === cur && !force) return;
+  const prev = items[cur];
+  cur = i;
+  const it = items[i];
+  history.replaceState(null, "", "#" + i);
+
+  const sameSize = prev && prev.w === it.w && prev.h === it.h;
+  layer.style.width = it.w + "px";
+  layer.style.height = it.h + "px";
+  if (!(locked && sameSize) || force) fit();
+
+  fullLoaded = false;
+  base.src = imgURL(it);
+  for (const [el, url] of [[mask, maskURL], [outline, outlineURL]]) {
+    if (it.has_mask) { el.src = url(it); el.style.visibility = ""; }
+    else { el.removeAttribute("src"); el.style.visibility = "hidden"; }
+  }
+
+  $("pos").textContent = `${i + 1} / ${items.length}`;
+  $("name").textContent = it.name;
+  updateFlagUI();
+  updateScale();
+  for (const [k, el] of [...strip.children].entries()) el.classList.toggle("cur", k === i);
+  centerThumb(i);
+  maybeLoadFull();
+  prefetch(i);
+}
+
+// Scroll only the strip (scrollIntoView would also scroll the page / parent notebook).
+function centerThumb(i) {
+  const el = strip.children[i];
+  if (!el) return;
+  strip.scrollTo({ left: Math.max(0, el.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2) });
+}
+
+function prefetch(i) {
+  const want = new Set();
+  for (const d of [1, 2, 3, -1, -2]) {
+    const it = items[i + d];
+    if (!it) continue;
+    want.add(imgURL(it));
+    if (it.has_mask) { want.add(maskURL(it)); want.add(outlineURL(it)); }
+  }
+  for (const u of want) if (!keep.has(u)) { const im = new Image(); im.src = u; keep.set(u, im); }
+  for (const u of keep.keys()) if (!want.has(u)) keep.delete(u);   // browser cache keeps bytes
+}
+
+function stepFlagged(dir) {
+  for (let k = cur + dir; k >= 0 && k < items.length; k += dir)
+    if (items[k].flag) return go(k);
+  status("no more flagged images in that direction");
+}
+
+function jump() {
+  const q = prompt("Jump to image number (1-based) or name:");
+  if (q == null || q.trim() === "") return;
+  const n = parseInt(q);
+  if (/^\d+$/.test(q.trim())) return go(n - 1);
+  const k = items.findIndex((it) => it.name.toLowerCase().includes(q.trim().toLowerCase()));
+  k >= 0 ? go(k) : status(`no image matching "${q}"`);
+}
+
+// ---------- flags ----------
+async function toggleFlag() {
+  const it = items[cur];
+  it.flag = !it.flag;
+  updateFlagUI();
+  try {
+    const r = await fetch("/flag", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ i: it.i, flag: it.flag }) });
+    if (!r.ok) throw new Error(r.status);
+  } catch (e) {
+    it.flag = !it.flag; updateFlagUI(); status("flag NOT saved: " + e);
+  }
+}
+function updateFlagUI() {
+  const it = items[cur];
+  $("flagbadge").classList.toggle("hidden", !it.flag);
+  $("flagbtn").innerHTML = (it.flag ? "Unflag" : "Flag") + " <kbd>f</kbd>";
+  $("flagbtn").classList.toggle("on", it.flag);
+  strip.children[cur]?.classList.toggle("flag", it.flag);
+  updateFlagCount();
+}
+function updateFlagCount() { $("nflag").textContent = items.filter((x) => x.flag).length + " flagged"; }
+
+// ---------- mask ----------
+function setMask(on) { showMask = on; $("showmask").checked = on; layer.classList.toggle("nomask", !on); }
+function setOpacity(o) {
+  opacity = Math.max(0, Math.min(1, Math.round(o * 100) / 100));
+  $("opacity").value = opacity;
+  document.documentElement.style.setProperty("--opacity", opacity);
+}
+function setOutline(o) {
+  oOpacity = Math.max(0, Math.min(1, Math.round(o * 100) / 100));
+  if (oOpacity > 0) oLast = oOpacity;
+  $("ooutline").value = oOpacity;
+  document.documentElement.style.setProperty("--ooutline", oOpacity);
+}
+
+// ---------- zoom / pan ----------
+function apply() {
+  layer.style.transform = `translate(${vs.tx}px, ${vs.ty}px) scale(${vs.s})`;
+  layer.classList.toggle("pixelated", vs.s >= 2);
+  updateScale();
+  status(`${Math.round(vs.s * 100)}%${fullLoaded ? " · full res" : ""}`);
+}
+// ---------- scale bar (same 1/2/5 x 10^n rule as tools.image.nice_length) ----------
+function niceLength(t) {
+  const e = Math.floor(Math.log10(t));
+  for (const m of [5, 2, 1]) if (m * 10 ** e <= t) return m * 10 ** e;
+  return 10 ** e;
+}
+function updateScale() {
+  const el = $("scalebar"), it = items[cur];
+  if (!showScale || !it || !it.pixsize) { el.classList.add("hidden"); return; }
+  const nmPerScreenPx = it.pixsize / vs.s;            // vs.s = screen px per image px
+  const nm = niceLength(200 * nmPerScreenPx);          // aim for <= ~200 px
+  el.querySelector(".bar").style.width = (nm / nmPerScreenPx).toFixed(1) + "px";
+  el.querySelector("span").textContent = nm >= 1000 ? `${+(nm / 1000).toPrecision(6)} µm`
+                                                    : `${+nm.toPrecision(6)} nm`;
+  el.classList.remove("hidden");
+}
+
+function fit() {
+  const it = items[cur], W = view.clientWidth, H = view.clientHeight;
+  vs.s = Math.min(W / it.w, H / it.h);
+  vs.tx = (W - it.w * vs.s) / 2;
+  vs.ty = (H - it.h * vs.s) / 2;
+  apply();
+}
+function zoomAt(f, cx, cy) {
+  const s = Math.max(0.02, Math.min(40, vs.s * f));
+  f = s / vs.s;
+  vs.tx = cx - (cx - vs.tx) * f;
+  vs.ty = cy - (cy - vs.ty) * f;
+  vs.s = s;
+  apply();
+  maybeLoadFull();
+}
+function maybeLoadFull() {
+  // Load full resolution only once screen pixels outnumber preview pixels.
+  const it = items[cur];
+  if (fullLoaded || !it) return;
+  const pw = base.naturalWidth || Math.min(it.w, 1000);
+  if (it.w * vs.s <= pw * 1.15) return;
+  fullLoaded = true;
+  const i = cur, u = imgURL(it, "&full=1");
+  status("loading full resolution…");
+  const im = new Image();
+  im.onload = () => { if (cur === i) { base.src = u; apply(); } };
+  im.src = u;
+  if (it.has_mask) {
+    for (const [el, url] of [[mask, maskURL], [outline, outlineURL]]) {
+      const mu = url(it, "&full=1"), mm = new Image();
+      mm.onload = () => { if (cur === i) el.src = mu; };
+      mm.src = mu;
+    }
+  }
+}
+base.addEventListener("load", () => { if (!fullLoaded) maybeLoadFull(); });
+
+view.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const r = view.getBoundingClientRect();
+  zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+let drag = null;
+view.addEventListener("pointerdown", (e) => {
+  drag = { x: e.clientX, y: e.clientY, tx: vs.tx, ty: vs.ty };
+  view.setPointerCapture(e.pointerId); view.classList.add("dragging");
+});
+view.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  vs.tx = drag.tx + e.clientX - drag.x; vs.ty = drag.ty + e.clientY - drag.y; apply();
+});
+const endDrag = () => { drag = null; view.classList.remove("dragging"); };
+view.addEventListener("pointerup", endDrag);
+view.addEventListener("pointercancel", endDrag);
+view.addEventListener("dblclick", fit);
+window.addEventListener("resize", () => { if (items.length) fit(); });
+
+// ---------- UI ----------
+function status(msg) {
+  $("status").textContent = msg;
+}
+$("showmask").onchange = (e) => setMask(e.target.checked);
+$("opacity").oninput = (e) => setOpacity(+e.target.value);
+$("ooutline").oninput = (e) => setOutline(+e.target.value);
+$("lockview").onchange = (e) => { locked = e.target.checked; };
+$("flagbtn").onclick = () => toggleFlag();
+$("helpbtn").onclick = () => $("help").classList.toggle("show");
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" && e.target.type !== "checkbox" && e.target.type !== "range") return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const W = view.clientWidth / 2, H = view.clientHeight / 2;
+  const k = e.key;
+  if (k === "ArrowRight" || k === "d") e.shiftKey ? stepFlagged(1) : go(cur + 1);
+  else if (k === "ArrowLeft" || k === "a") e.shiftKey ? stepFlagged(-1) : go(cur - 1);
+  else if (k === "Home") go(0);
+  else if (k === "End") go(items.length - 1);
+  else if (k === "f" || k === " ") toggleFlag();
+  else if (k === "m") setMask(!showMask);
+  else if (k === "o") setOutline(oOpacity > 0 ? 0 : oLast);
+  else if (k === "s") { showScale = !showScale; updateScale(); }
+  else if (k === "[") setOpacity(opacity - 0.1);
+  else if (k === "]") setOpacity(opacity + 0.1);
+  else if (k === "g") jump();
+  else if (k === "0") fit();
+  else if (k === "+" || k === "=") zoomAt(1.25, W, H);
+  else if (k === "-" || k === "_") zoomAt(0.8, W, H);
+  else if (k === "l") { locked = !locked; $("lockview").checked = locked; }
+  else if (k === "t") { strip.classList.toggle("hidden"); fit(); }
+  else if (k === "r") loadIndex();
+  else if (k === "?") $("help").classList.toggle("show");
+  else if (k === "Escape") $("help").classList.remove("show");
+  else return;
+  e.preventDefault();
+});
+
+// ---------- presence (lets viewer.wait() in Python return when the page closes) ----------
+const pageId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+const say = (what) => fetch("/" + what, { method: "POST", body: pageId, keepalive: true }).catch(() => {});
+say("hello");
+setInterval(() => say("ping"), 20000);
+window.addEventListener("pagehide", () => navigator.sendBeacon("/bye", pageId));  // close/reload/navigate
+window.addEventListener("pageshow", (e) => { if (e.persisted) say("hello"); });   // back/forward cache
+
+setOpacity(opacity);
+setOutline(oOpacity);
+loadIndex();
+</script>
+</body>
+</html>

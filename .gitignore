@@ -10,6 +10,7 @@ docs/CODE_figs.pptx
 *.xyz
 archive/
 *.pkl
+flags.json
 
 # Ignore heavy model files
 models/*
@@ -189,3 +190,4 @@ resnet50_simplified.onnx
 agg/config/FPN-resnet50-imagenet-cuda.onnx
 FPN-resnet50-imagenet.onnx
 dm2img.exe
+CLAUDE.md

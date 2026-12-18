@@ -7,8 +7,8 @@ Layout
   thing onto one matplotlib Axes. Coordinates are image pixels (x = column,
   y = row), so annotations line up regardless of cropping or downsampling.
 * ``draw`` composes the layers for one panel.
-* ``show`` draws many images as a paged ``Browser``: arrow keys/slider in a
-  GUI window (Qt/Tk/ipympl) or an ipywidgets slider in Jupyter (inline).
+* ``show`` draws up to 20 images as one static figure (a ``Grid``). To scroll
+  through many images, use the browser viewer: ``atems.view`` / ``Aggs.view``.
 * ``save_fig`` writes PDF/SVG with the image embedded as a raster (at native
   resolution) and all annotations/text as editable vectors.
 
@@ -56,15 +56,14 @@ PALETTES = {
 PALETTE = ['#CC79A7', '#0072B2', '#009E73', '#D55E00', '#56B4E9']
 ANNOT = dict(Rg='k', da='#ffc400', dp='w', encl='0.55', centroid='k')
 
-# Settings shared by every browser; change with set_plot_defaults(...).
-#   per_page         : images per page (tools.show, Aggs.show, legacy imshow*).
-#                      CHANGED: was 9 (show) and 24 (legacy imshow*).
-#   gallery_per_page : cropped aggregates per page in Aggs.gallery.
-DEFAULTS = dict(per_page=4, gallery_per_page=24)
+# Settings shared by every grid plot; change with set_plot_defaults(...).
+#   max_panels : most panels in one figure (tools.show, Aggs.show/gallery).
+#                CHANGED: replaces per_page/gallery_per_page; there is no paging.
+DEFAULTS = dict(max_panels=20)
 
 
 def set_plot_defaults(**kwargs):
-    """Change browser defaults for this session, e.g. set_plot_defaults(per_page=9)."""
+    """Change plot defaults for this session, e.g. set_plot_defaults(max_panels=30)."""
     unknown = set(kwargs) - set(DEFAULTS)
     if unknown:
         raise KeyError(f'Unknown plot setting(s) {sorted(unknown)}; options: {sorted(DEFAULTS)}.')
@@ -154,7 +153,7 @@ def value_colors(values, cmap='viridis', norm=None, missing='0.6'):
 
 
 def colorbar_decorator(norm, cmap='viridis', label=''):
-    """Figure hook for Browser(decorate=...): one shared colorbar on the right."""
+    """Figure hook for Grid(decorate=...): one shared colorbar on the right."""
     def decorate(fig):
         w = fig.get_figwidth()
         fig.subplots_adjust(right=1 - 0.95 / w)
@@ -438,27 +437,8 @@ def draw(ax, img, masks=None, labels=None, *, pixsize=None, window=None, keep=No
 
 
 # ---------------------------------------------------------------------------
-# Browser: paged grid of panels
+# Grid: one static figure with up to DEFAULTS['max_panels'] panels
 # ---------------------------------------------------------------------------
-_STATIC_BACKENDS = ('agg', 'pdf', 'svg', 'ps', 'cairo', 'pgf', 'template')
-
-
-def _mode(interactive=None):
-    """'gui' (event-driven window), 'widget' (Jupyter inline + ipywidgets) or 'static'."""
-    if interactive is False:
-        return 'static'
-    backend = mpl.get_backend().lower()
-    if 'inline' in backend:
-        try:
-            import ipywidgets  # noqa: F401
-            return 'widget'
-        except ImportError:
-            return 'static'
-    if backend in _STATIC_BACKENDS:
-        return 'static'
-    return 'gui'
-
-
 def _grid(n, ncols=None):
     if ncols:
         return math.ceil(n / ncols), ncols
@@ -466,208 +446,73 @@ def _grid(n, ncols=None):
     return nrows, math.ceil(n / nrows)
 
 
-def _new_figure(n, ncols, panel_size, pyplot=True, nav=False):
+def _new_figure(n, ncols, panel_size, pyplot=True):
     nrows, ncols = _grid(n, ncols)
-    figsize = (ncols * panel_size, nrows * panel_size * 0.95 + (0.35 if nav else 0))
+    figsize = (ncols * panel_size, nrows * panel_size * 0.95)
     fig = plt.figure(figsize=figsize) if pyplot else Figure(figsize=figsize)
     axes = fig.subplots(nrows, ncols, squeeze=False).ravel()
     fig.subplots_adjust(left=0.005, right=0.995, top=0.96 if n > 1 else 0.95,
-                        bottom=(0.35 / figsize[1] + 0.01) if nav else 0.005,
-                        wspace=0.02, hspace=0.1)
+                        bottom=0.005, wspace=0.02, hspace=0.1)
     return fig, axes
 
 
-class Browser:
+class Grid:
     """
-    Page through many items (images, aggregates, ...) in a grid of panels.
+    A static matplotlib figure with one panel per item (at most
+    DEFAULTS['max_panels'] = 20; pick which with idx). For scrolling through
+    many images use the browser viewer instead: atems.view(...) / aggs.view().
 
-    draw_item(ax, item, full_res) draws one item. Navigation:
-      GUI window : <- / -> (or PgUp/PgDn), Home/End, slider; double-click a
-                   panel to open it alone at full resolution.
-      Jupyter    : ipywidgets slider + buttons (inline backend), or the GUI
-                   behaviour with `%matplotlib widget`.
-      Scripts    : b.next(), b.prev(), b.goto(page), b.save(...).
-
+    draw_item(ax, item, full_res) draws one item.
     decorate : callable fig -> None (or a list of them) applied to every
                figure, e.g. colorbar_decorator.
+
+    .fig, .axes      the figure (shown like any pyplot figure)
+    .save(path)      re-render at full resolution and save (PDF/SVG keep
+                     annotations as vectors); items=[...] saves other items.
     """
 
-    def __init__(self, items, draw_item, *, per_page=None, ncols=None, panel_size=3.2,
-                 title_fn=None, page=0, interactive=None, full_res=False, decorate=None):
-        self.items = list(items)
-        if not self.items:
+    def __init__(self, items, draw_item, *, ncols=None, panel_size=3.2, title_fn=None,
+                 full_res=False, decorate=None, max_panels=None):
+        items = list(items)
+        if not items:
             raise ValueError('Nothing to show.')
+        max_panels = DEFAULTS['max_panels'] if max_panels is None else int(max_panels)
+        if len(items) > max_panels:
+            print(f'Showing the first {max_panels} of {len(items)} items; choose others with '
+                  f'idx=..., or browse all with atems.view(...) / aggs.view().')
+            items = items[:max_panels]
+        self.items = items
         self.draw_item = draw_item
         self.title_fn = title_fn or str
-        per_page = DEFAULTS['per_page'] if per_page is None else per_page
-        self.per_page = max(1, min(int(per_page), len(self.items)))
-        self.n_pages = math.ceil(len(self.items) / self.per_page)
         self.ncols, self.panel_size, self.full_res = ncols, panel_size, full_res
         self.decorate = [decorate] if callable(decorate) else list(decorate or [])
-        self.mode = _mode(interactive)
-        self.page = None
+        self.fig, self.axes = self._draw(self.items, ncols, panel_size, full_res, pyplot=True)
 
-        nav = self.mode == 'gui' and self.n_pages > 1
-        self.fig, self.axes = _new_figure(self.per_page, ncols, panel_size,
-                                          pyplot=self.mode != 'widget', nav=nav)
-        self._decorate(self.fig)
-        self.fig._atems_browser = self  # keep callbacks alive with the figure
-
-        if self.mode == 'gui':
-            self._setup_gui(nav)
-        elif self.mode == 'widget':
-            self._setup_widgets()
-        self.goto(page)
-        if self.mode == 'static' and self.n_pages > 1 and interactive is None:
-            print(f'Showing page 1/{self.n_pages} ({len(self.items)} items). '
-                  'Use .next(), .goto(k) or .save_pages(...) for the rest.')
-
-    # -- navigation ---------------------------------------------------------
-    def page_items(self, page=None):
-        page = self.page if page is None else page
-        return self.items[page * self.per_page:(page + 1) * self.per_page]
-
-    def goto(self, page):
-        page = int(np.clip(page, 0, self.n_pages - 1))
-        if page == self.page:
-            return self
-        self.page = page
-        items = self.page_items()
-        for k, ax in enumerate(self.axes):
-            ax.clear()
-            ax.set_axis_off()
-            if k < len(items):
-                self.draw_item(ax, items[k], self.full_res)
-                ax.set_title(self.title_fn(items[k]), fontsize=8, pad=2)
-                ax._atems_item = items[k]
-            else:
-                ax._atems_item = None
-        if self.n_pages > 1:
-            start = page * self.per_page
-            self.fig.suptitle(f'page {page + 1}/{self.n_pages}  ·  items {start + 1}–'
-                              f'{start + len(items)} of {len(self.items)}', fontsize=9)
-        self._refresh()
-        return self
-
-    def next(self):
-        return self.goto(self.page + 1)
-
-    def prev(self):
-        return self.goto(self.page - 1)
-
-    def _decorate(self, fig):
+    def _draw(self, items, ncols, panel_size, full_res, pyplot):
+        fig, axes = _new_figure(len(items), ncols, panel_size, pyplot=pyplot)
         for fn in self.decorate:
             fn(fig)
-
-    def _refresh(self):
-        if self.mode == 'gui':
-            if getattr(self, '_slider', None) is not None and self._slider.val != self.page + 1:
-                self._slider.eventson = False
-                self._slider.set_val(self.page + 1)
-                self._slider.eventson = True
-            self.fig.canvas.draw_idle()
-        elif self.mode == 'widget':
-            import io
-            from IPython.display import Image, display
-            self._slider_w.value = self.page + 1
-            # Render to PNG ourselves: display(fig) relies on IPython's figure
-            # formatter, which may not be registered yet in the first cell
-            # (the figure then shows only as '<Figure size ... with N Axes>').
-            buf = io.BytesIO()
-            self.fig.savefig(buf, format='png', dpi=self.fig.dpi)
-            self._out.clear_output(wait=True)
-            with self._out:
-                display(Image(data=buf.getvalue(), format='png'))
-
-    # -- GUI (Qt/Tk/ipympl) -------------------------------------------------
-    def _setup_gui(self, nav):
-        for key in ('keymap.back', 'keymap.forward'):  # free the arrow keys
-            mpl.rcParams[key] = [k for k in mpl.rcParams[key] if k not in ('left', 'right')]
-        canvas = self.fig.canvas
-        canvas.mpl_connect('key_press_event', self._on_key)
-        canvas.mpl_connect('button_press_event', self._on_click)
-        self._slider = None
-        if nav:
-            from matplotlib.widgets import Slider
-            sax = self.fig.add_axes([0.3, 0.012, 0.4, 0.2 / self.fig.get_figheight()])
-            self._slider = Slider(sax, 'page', 1, self.n_pages, valinit=1, valstep=1)
-            self._slider.on_changed(lambda v: self.goto(int(v) - 1))
-            self.fig.text(0.005, 0.012, '←/→ page · double-click: enlarge',
-                          fontsize=7, color='0.4')
-        try:
-            canvas.manager.set_window_title(f'atems browser ({len(self.items)} items)')
-        except AttributeError:
-            pass
-
-    def _on_key(self, event):
-        step = {'right': 1, 'pagedown': 1, 'down': 1, 'left': -1, 'pageup': -1, 'up': -1}
-        if event.key in step:
-            self.goto(self.page + step[event.key])
-        elif event.key == 'home':
-            self.goto(0)
-        elif event.key == 'end':
-            self.goto(self.n_pages - 1)
-
-    def _on_click(self, event):
-        if event.dblclick and getattr(event.inaxes, '_atems_item', None) is not None:
-            self.open(event.inaxes._atems_item)
-
-    def open(self, item, panel_size=7.5):
-        """Open a single item at full resolution in its own figure."""
-        b = Browser([item], self.draw_item, per_page=1, panel_size=panel_size,
-                    title_fn=self.title_fn, interactive=self.mode != 'static',
-                    full_res=True, decorate=self.decorate)
-        try:
-            b.fig.show()
-        except Exception:
-            pass
-        return b
-
-    # -- Jupyter inline + ipywidgets ---------------------------------------
-    def _setup_widgets(self):
-        import ipywidgets as W
-        from IPython.display import display
-        self._out = W.Output()
-        self._slider_w = W.IntSlider(value=1, min=1, max=self.n_pages, description='page',
-                                     continuous_update=False)
-        self._slider_w.observe(lambda ch: self.goto(ch['new'] - 1), names='value')
-        prev, nxt = W.Button(description='◀', layout=W.Layout(width='40px')), \
-            W.Button(description='▶', layout=W.Layout(width='40px'))
-        prev.on_click(lambda _: self.prev())
-        nxt.on_click(lambda _: self.next())
-        controls = [prev, self._slider_w, nxt] if self.n_pages > 1 else []
-        display(W.VBox([W.HBox(controls), self._out]))
-
-    # -- saving --------------------------------------------------------------
-    def render(self, page=None, items=None, ncols=None, panel_size=None, full_res=True):
-        """Render a page (or explicit items) into a new, non-interactive Figure."""
-        items = list(items) if items is not None else self.page_items(page)
-        fig, axes = _new_figure(len(items), ncols or self.ncols,
-                                panel_size or self.panel_size, pyplot=False)
-        self._decorate(fig)
         for ax, item in zip(axes, items):
             self.draw_item(ax, item, full_res)
             ax.set_title(self.title_fn(item), fontsize=8, pad=2)
         for ax in axes[len(items):]:
             ax.set_axis_off()
-        return fig
+        return fig, axes
 
-    def save(self, path, page=None, items=None, **kwargs):
-        """Save the current page (or `page`/`items`) at full resolution."""
+    def render(self, items=None, ncols=None, panel_size=None, full_res=True):
+        """Render these items (default: the shown ones) into a new, non-pyplot Figure."""
+        items = self.items if items is None else list(items)
+        return self._draw(items, ncols or self.ncols, panel_size or self.panel_size,
+                          full_res, pyplot=False)[0]
+
+    def save(self, path, items=None, **kwargs):
+        """Save the shown items (or `items`) at full resolution (see save_fig)."""
         render_kw = {k: kwargs.pop(k) for k in ('ncols', 'panel_size') if k in kwargs}
-        fig = self.render(page, items, **render_kw)
-        save_fig(fig, path, **kwargs)
+        save_fig(self.render(items, **render_kw), path, **kwargs)
         return path
 
-    def save_pages(self, folder, fmt='pdf', prefix='page', **kwargs):
-        """Save every page to folder/prefix_###.fmt."""
-        os.makedirs(folder, exist_ok=True)
-        return [self.save(os.path.join(folder, f'{prefix}_{p:03d}.{fmt}'), page=p, **kwargs)
-                for p in range(self.n_pages)]
-
     def __repr__(self):
-        return (f'<Browser: {len(self.items)} items, {self.per_page}/page, '
-                f'page {self.page + 1}/{self.n_pages}, mode={self.mode}>')
+        return f'<Grid: {len(self.items)} panels>'
 
 
 # ---------------------------------------------------------------------------
@@ -690,11 +535,11 @@ def resolve_idx(idx, n):
 
 
 def show(imgs, masks=None, *, labels=None, idx=None, pixsizes=None, instances=None,
-         detections=None, titles=None, per_page=None, ncols=None, panel_size=3.2, page=0,
-         interactive=None, max_px='auto', annotate=None, values=None, value_cmap='viridis',
+         detections=None, titles=None, ncols=None, panel_size=3.2, max_panels=None,
+         max_px='auto', annotate=None, values=None, value_cmap='viridis',
          norm=None, colorbar=True, **style):
     """
-    Browse images with vector overlays (one call for any number of images).
+    Static figure of images with vector overlays, one panel per image.
 
     Parameters
     ----------
@@ -707,19 +552,18 @@ def show(imgs, masks=None, *, labels=None, idx=None, pixsizes=None, instances=No
                  with one shared `norm` ('log', 'centered', ...) and a
                  colorbar (colorbar=str sets its label; False hides it).
     idx        : which images (int, list, slice, bool array); order is kept.
+                 At most max_panels (default DEFAULTS['max_panels'] = 20) are
+                 drawn; browse many images with atems.view(...) instead.
     pixsizes   : nm/pixel (scalar or per image) -> vector scale bar.
     instances  : per-image lists of (overlapping) instance records.
     detections : per-image YOLO detection dicts.
     titles     : per-image titles (default: the index).
-    per_page   : panels per page (default DEFAULTS['per_page'] = 4; change it for
-                 all plots with tools.set_plot_defaults(per_page=9)).
-                 Pages are browsed with arrow keys/slider.
-    max_px     : display downsampling ('auto' = 1600 px when >1 panel per page).
-                 Saving with Browser.save re-renders at full resolution.
+    max_px     : display downsampling ('auto' = 1600 px when >1 panel).
+                 Saving with Grid.save re-renders at full resolution.
     annotate   : optional callback annotate(ax, i) for extra layers.
     **style    : passed to `draw` (color, colors, fill, lw, scalebar, ...).
 
-    Returns a Browser (.fig, .axes, .next(), .goto(), .save(), .save_pages()).
+    Returns a Grid (.fig, .axes, .save(path)).
     """
     imgs = _as_list(imgs)
     n = len(imgs)
@@ -732,9 +576,8 @@ def show(imgs, masks=None, *, labels=None, idx=None, pixsizes=None, instances=No
     detections = _per_image(detections, n, 'detections')
     titles = _per_image(titles, n, 'titles') if titles is not None else None
     items = resolve_idx(idx, n)
-    per_page = DEFAULTS['per_page'] if per_page is None else per_page
     if max_px == 'auto':
-        max_px = 1600 if min(per_page, len(items)) > 1 else None
+        max_px = 1600 if len(items) > 1 else None
 
     decorate = []
     if values is not None:
@@ -753,9 +596,8 @@ def show(imgs, masks=None, *, labels=None, idx=None, pixsizes=None, instances=No
         if annotate is not None:
             annotate(ax, i)
 
-    return Browser(items, draw_item, per_page=per_page, ncols=ncols, panel_size=panel_size,
-                   page=page, interactive=interactive, decorate=decorate,
-                   title_fn=(lambda i: str(titles[i])) if titles else str)
+    return Grid(items, draw_item, ncols=ncols, panel_size=panel_size, max_panels=max_panels,
+                decorate=decorate, title_fn=(lambda i: str(titles[i])) if titles else str)
 
 
 def save_fig(fig, path, dpi=300, editable=True, native=True, **kwargs):

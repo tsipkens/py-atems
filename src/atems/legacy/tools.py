@@ -14,7 +14,7 @@ from ..utils import as_list as _as_list
 globals().update({k: v for k, v in vars(_tools).items()
                   if not (k.startswith('__') and k.endswith('__'))})
 
-from ..tools import draw, show as _show, Browser, MASK_COLOR  # noqa: E402
+from ..tools import draw, show as _show, Grid, MASK_COLOR  # noqa: E402
 from ..tools.image import to_rgb as _rgb  # noqa: E402,F401  (old name)
 from ..tools.files import load_dm as load_dm3  # noqa: E402,F401  (old name)
 
@@ -62,19 +62,18 @@ def imshow_binary0(img, img_binary, pixsize=None, alpha=0.15, colors=[MASK_COLOR
 
 def imshow(imgs, imgs_binary=None, idx=None, pixsizes=None, panel_size=3.5, show=True,
            **kwargs):
-    """Legacy: tools.show (per_page from DEFAULTS unless given). Returns (fig, axes)."""
+    """Legacy: tools.show (one static figure; per_page is ignored). Returns (fig, axes)."""
     if imgs_binary is not None and np.ndim(imgs_binary) < 2:  # legacy imshow(imgs, idx)
         idx, imgs_binary = imgs_binary, None
     pixsizes = kwargs.pop('pixsize', pixsizes)
     ax = kwargs.pop('ax', None)
-    per_page = kwargs.pop('per_page', None)
+    kwargs.pop('per_page', None)
     style = _legacy_style(kwargs)
     if ax is not None:  # draw a single image into the given axes
         draw(ax, _as_list(imgs)[0], None if imgs_binary is None else _as_list(imgs_binary)[0],
              pixsize=pixsizes if np.isscalar(pixsizes) else None, **style)
         return ax.figure, ax
-    b = _show(imgs, imgs_binary, idx=idx, pixsizes=pixsizes, per_page=per_page,
-              panel_size=panel_size, **style)
+    b = _show(imgs, imgs_binary, idx=idx, pixsizes=pixsizes, panel_size=panel_size, **style)
     if show:
         plt.show()
     return b.fig, b.axes
@@ -98,7 +97,7 @@ def imshow_beside(img, img_binary, pixsize=None, **kwargs):
     def draw_item(ax, k, full_res=False):
         draw(ax, img, img_binary if k else None, pixsize=pixsize, **style)
 
-    return Browser([0, 1], draw_item, per_page=2, title_fn=lambda k: ('image', 'mask')[k])
+    return Grid([0, 1], draw_item, title_fn=lambda k: ('image', 'mask')[k])
 
 
 def imshow_yolo(imgs, imgs_binary, detections, pixsizes=None, idx=None, show=True, **kwargs):

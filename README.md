@@ -39,11 +39,21 @@ seg = agg.seg_kmeans(imgs, pixsizes, v='v6.1')   # SegResult: seg.binary = masks
 aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # table of aggregates + masks
 aggs = pp.pcm(aggs)                         # new Aggs with primary particle size (dp_pcm)
 
-aggs.show()                    # page through images (arrow keys / slider / Jupyter widget)
-aggs.gallery(sort_by='da')     # page through cropped aggregates
+aggs.view()                    # scroll through all images + masks in a browser viewer
+aggs.show(img_ids=[0, 1, 2])   # static figure (<= 20 images) with masks and annotations
+aggs.gallery(sort_by='da')     # static figure of cropped aggregates
 aggs.show_agg(0).save('agg0.pdf')  # raster image + editable vector annotations
 plt.show()
 ```
+
+**Two ways to look at images.**
+
+- **Browsing:** `atems.view(imgs, seg, pixsizes=pixsizes, names=fns)` or `aggs.view()` opens a
+  local web viewer. Call `viewer.show()` to embed it in a notebook, or open `viewer.url`.
+  It is keyboard driven (`←/→`, `f` flag, `m` mask, `o` outline, `s` scale bar, `?` help), with zoom and pan.
+  It handles hundreds of large images, and flags are saved to `flags.json`.
+- **Figures:** `tools.show` / `aggs.show` / `aggs.gallery` draw one static matplotlib
+  figure of up to 20 panels, with vector annotations, for detailed and saved plots.
 
 See [docs/CHANGES.md](docs/CHANGES.md) for the plotting and `Aggs` overhaul, speed-ups and
 changes in computed values relative to earlier versions. Older scripts written for

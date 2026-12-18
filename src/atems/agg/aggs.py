@@ -16,12 +16,15 @@ separate. Filtering (aggs[aggs.da > 50], aggs.query(...), aggs.sort(...))
 returns a new Aggs that shares the image data. pp methods (pp.pcm, ...)
 return a new Aggs with added columns; aggs.meta holds non-tabular results.
 
-Browsing
---------
+Browsing and plotting
+---------------------
     aggs                 summary + table (pretty in Jupyter)
     aggs.da, aggs['Rg']  columns; any DataFrame attribute is forwarded
-    aggs.show()          page through images with masks, Rg/da/dp circles, ids
-    aggs.gallery()       page through cropped aggregates (sort_by='da', ...)
+    aggs.view()          scroll through all images + masks in the browser viewer
+                         (fast; keyboard navigation, zoom, flagging)
+    aggs.show(img_ids=)  static figure (<= 20 images) with masks, Rg/da/dp circles,
+                         ids; .save('fig.pdf') for publication
+    aggs.gallery()       static figure of cropped aggregates (sort_by='da', ...)
     aggs.show_agg(i)     one aggregate at full resolution
     aggs.to_napari()     everything in napari (large datasets)
 """
@@ -388,7 +391,7 @@ class Aggs(LegacyAggsMixin):
         """
         Shared colour scale for color_by (over every aggregate in `sub`, so
         colours compare across pages). Updates draw kwargs; returns the
-        Browser decorators and a rows -> {label: value} function.
+        Grid decorators and a rows -> {label: value} function.
         """
         if color_by is None:
             return [], lambda rows: None
@@ -402,11 +405,12 @@ class Aggs(LegacyAggsMixin):
                                                rows[color_by].astype(float).values))
 
     def show(self, idx=None, *, img_ids=None, annotate=DEFAULT_ANNOTATE, dp_type='',
-             scalebar=True, per_page=None, color_by=None, value_cmap='viridis', norm=None,
+             scalebar=True, color_by=None, value_cmap='viridis', norm=None,
              colorbar=True, **kwargs):
         """
-        Page through the images containing these aggregates, with masks
-        (one colour per aggregate) and annotations.
+        Static figure of the images containing these aggregates, with masks
+        (one colour per aggregate) and annotations. At most 20 images
+        (tools.DEFAULTS['max_panels']); scroll through all with aggs.view().
 
         idx      : aggregate ids to include (default: all in this table).
         img_ids  : alternatively, image ids to show.
@@ -416,8 +420,8 @@ class Aggs(LegacyAggsMixin):
                    with value_cmap ('viridis', 'cividis', 'plasma'; diverging
                    'berlin'/'vanimo'/'managua' with norm='centered'), norm
                    (None, 'log', 'centered') and a shared colorbar.
-        **kwargs : passed to tools.Browser/tools.draw (fill, lw, panel_size,
-                   colors='okabe_ito'/'tol_bright'/'glasbey'/..., ...).
+        **kwargs : passed to tools.Grid/tools.draw (fill, lw, panel_size, ncols,
+                   max_panels, colors='okabe_ito'/'tol_bright'/'glasbey'/..., ...).
         """
         sub = self if idx is None else self[np.atleast_1d(idx)]
         items = list(img_ids) if img_ids is not None else sub.img_ids
@@ -426,10 +430,9 @@ class Aggs(LegacyAggsMixin):
             return None
         dp_col = f'dp_{dp_type}' if dp_type else 'dp'
         groups = {k: g for k, g in sub.df.groupby('img_id')}
-        browser_kw = {k: kwargs.pop(k) for k in ('ncols', 'panel_size', 'page', 'interactive')
-                      if k in kwargs}
-        per_page = tools.DEFAULTS['per_page'] if per_page is None else per_page
-        max_px = kwargs.pop('max_px', 1600 if min(per_page, len(items)) > 1 else None)
+        grid_kw = {k: kwargs.pop(k) for k in ('ncols', 'panel_size', 'max_panels')
+                   if k in kwargs}
+        max_px = kwargs.pop('max_px', 1600 if len(items) > 1 else None)
         decorate, values = self._color_by(sub, color_by, value_cmap, norm, colorbar, kwargs)
 
         def draw_item(ax, img_id, full_res=False):
@@ -444,15 +447,14 @@ class Aggs(LegacyAggsMixin):
             name = f' · {os.path.basename(str(name))}' if name else ''
             return f'{img_id}{name} ({len(groups.get(img_id, []))})'
 
-        return tools.Browser(items, draw_item, per_page=per_page, title_fn=title,
-                             decorate=decorate, **browser_kw)
+        return tools.Grid(items, draw_item, title_fn=title, decorate=decorate, **grid_kw)
 
     def gallery(self, idx=None, *, sort_by=None, ascending=False, pad=20,
-                annotate=DEFAULT_ANNOTATE, dp_type='', per_page=None, title_cols=('da',),
+                annotate=DEFAULT_ANNOTATE, dp_type='', title_cols=('da',),
                 scalebar=True, legend=False, color_by=None, value_cmap='viridis', norm=None,
                 colorbar=True, **kwargs):
         """
-        Page through cropped aggregates (fast visual QA of many aggregates).
+        Static figure of cropped aggregates (at most 20; choose with idx or sort_by).
 
         idx      : aggregate ids (default: all, in table order or sort_by).
         sort_by  : column to sort by, e.g. 'da' (descending by default).
@@ -468,8 +470,8 @@ class Aggs(LegacyAggsMixin):
             print('No aggregates to show.')
             return None
         dp_col = f'dp_{dp_type}' if dp_type else 'dp'
-        browser_kw = {k: kwargs.pop(k) for k in ('ncols', 'panel_size', 'page', 'interactive')
-                      if k in kwargs}
+        grid_kw = {k: kwargs.pop(k) for k in ('ncols', 'panel_size', 'max_panels')
+                   if k in kwargs}
         decorate, values = self._color_by(sub, color_by, value_cmap, norm, colorbar, kwargs)
         kwargs.setdefault('fill', 0.1)
 
@@ -493,17 +495,48 @@ class Aggs(LegacyAggsMixin):
             vals = '  '.join(f'{c}={r[c]:.4g}' for c in title_cols if c in r)
             return f'{i}  {vals}'
 
-        per_page = tools.DEFAULTS['gallery_per_page'] if per_page is None else per_page
-        return tools.Browser(list(sub.df.index), draw_item, per_page=per_page,
-                             title_fn=title, decorate=decorate, **browser_kw)
+        return tools.Grid(list(sub.df.index), draw_item, title_fn=title, decorate=decorate,
+                          **grid_kw)
 
     def show_agg(self, idx=0, pad=50, dp_type='', legend=True, **kwargs):
         """One aggregate (or a few) cropped, with Rg/da/dp circles and a legend."""
         idx = np.atleast_1d(idx)
-        return self.gallery(idx, pad=pad, dp_type=dp_type, per_page=len(idx), legend=legend,
+        return self.gallery(idx, pad=pad, dp_type=dp_type, max_panels=len(idx), legend=legend,
                             panel_size=kwargs.pop('panel_size', 6 if len(idx) == 1 else 3.5),
                             title_cols=('da', 'Rg', f'dp_{dp_type}' if dp_type else 'dp'),
                             **kwargs)
+
+    def view(self, img_ids=None, **kwargs):
+        """
+        Scroll through the images in the browser viewer (atems.viewer), with
+        each image's aggregates as a colour-per-aggregate mask and a scale bar.
+        Fast for hundreds of images; flag images with 'f'.
+
+        img_ids  : images to include (default: all images, including ones
+                   without aggregates). Masks show only aggregates in this table,
+                   so aggs[aggs.da > 50].view() shows just the large ones.
+        **kwargs : passed to atems.viewer.view (flags_path, port, open_browser, ...).
+
+        Returns a Viewer: .show() embeds it in a notebook, .flagged_indices gives
+        flagged img_ids (e.g. aggs.query('img_id not in @bad')), .stop().
+        """
+        from ..viewer.server import view, _common_dir
+        ids = list(range(len(self.labels))) if img_ids is None else \
+            [int(i) for i in np.atleast_1d(img_ids)]
+        keep = {k: g.label.values for k, g in self.df.groupby('img_id')}
+
+        def mask(i):
+            lab = self.labels[i]
+            kept = keep.get(i, ())
+            if len(kept) == int(lab.max()):  # every aggregate is in this table
+                return lab
+            return np.where(np.isin(lab, kept), lab, 0).astype(lab.dtype)
+
+        names = [os.path.splitext(os.path.basename(str(self.fnames[i])))[0]
+                 if self.fnames[i] else f'img_{i:04d}' for i in ids]
+        return view([self.image(i) for i in ids], [mask(i) for i in ids],
+                    pixsizes=[self.pixsizes[i] for i in ids], names=names, ids=ids,
+                    flags_dir=_common_dir([self.fnames[i] for i in ids]), **kwargs)
 
     def to_napari(self, viewer=None):
         """

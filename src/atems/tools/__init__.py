@@ -1,7 +1,8 @@
 """
 tools: shared utilities for py-atems.
 
-  tools.plot      browsing/plotting (raster images + vector annotations)
+  tools.plot      static plotting (raster images + vector annotations);
+                  for scrolling through many images see atems.view
   tools.image     raster helpers (normalisation, burned-in overlays)
   tools.files     loading/saving images, pixel sizes and results
   tools.metrics   mask comparisons, pair correlation
@@ -21,7 +22,7 @@ from .files import (ImageSet, load_config, load_imgs, detect_footer_scale, extra
                     write_pixsizes, save_data, load_data, write_aggs, write_images,
                     write_binary, write_yolo_detections, dm32img)
 from .metrics import Indexer, pcf, iou, compare_count
-from .plot import (show, draw, Browser, save_fig, resolve_idx, add_image, add_masks,
+from .plot import (show, draw, Grid, save_fig, resolve_idx, add_image, add_masks,
                    add_instances, add_paths, label_paths, add_circles, add_points, add_boxes,
                    add_text, add_scalebar, add_detections, loghist, palette, value_norm,
                    value_colors, colorbar_decorator, set_plot_defaults, DEFAULTS, MASK_COLOR,

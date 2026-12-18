@@ -307,7 +307,7 @@ def write_binary(fd, imgs, imgs_binary, pixsizes=None, ext='svg', **kwargs):
     os.makedirs(fd, exist_ok=True)
     pixsizes = kwargs.pop('pixsize', pixsizes)
     print('Writing figures (w/ binary mask):')
-    b = show(imgs, imgs_binary, pixsizes=pixsizes, per_page=1, interactive=False, **kwargs)
+    b = show(imgs, imgs_binary, pixsizes=pixsizes, idx=[0], **kwargs)  # renders any item
     for ii in tqdm2(range(len(imgs))):
         b.save(os.path.join(fd, f'{ii:03d}.{ext}'), items=[ii])
     plt.close(b.fig)

@@ -14,5 +14,9 @@ aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # formerly agg.analyze_binary(...)
 aggs = pp.pcm(aggs)  # new Aggs with dp_pcm and dp columns
 print(aggs)
 
-aggs.show(scalebar=True)  # browse images (arrow keys / slider)
+viewer = aggs.view(open_browser=True)  # scroll through all images (web viewer)
+# viewer.show()  # will show viewer in kernel
+
+aggs.show(img_ids=[0, 1, 2, 3])  # static figure; .save('fig.pdf') for publication
 plt.show()
+bad = viewer.wait()  # returns (and stops the viewer) when its page is closed

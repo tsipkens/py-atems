@@ -27,14 +27,15 @@ dependencies = [
 [project.optional-dependencies]
 ml = ["onnxruntime", "torch", "torchvision", "segment-anything", "micro-sam", "albumentations"]
 ocr = ["pytesseract"]
-gui = ["ipywidgets", "napari"]
+gui = ["napari"]
 test = ["pytest"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"atems" = ["config/*.json", "config/*.yaml", "agg/config/*.yaml", "*/config/*.me"]
+"atems" = ["config/*.json", "config/*.yaml", "agg/config/*.yaml", "*/config/*.me",
+           "viewer/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
