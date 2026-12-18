@@ -46,8 +46,8 @@ plt.show()
 ```
 
 See [docs/CHANGES.md](docs/CHANGES.md) for the plotting and `Aggs` overhaul, speed-ups and
-changes in computed values relative to earlier versions. Older scripts (`import tools, agg, pp`
-from the repository root) keep working through `atems.legacy` (section 9 of that file).
+changes in computed values relative to earlier versions. Older scripts written for
+`import tools, agg, pp` work with `from atems.legacy import tools, agg, pp` (section 9 of that file).
 
 ---
 

@@ -12,7 +12,6 @@ from .. import tools as _tools
 
 globals().update({k: v for k, v in vars(_agg).items()
                   if not (k.startswith('__') and k.endswith('__'))})
-__path__ = []  # lets `import agg.aggs` resolve through the root shim
 
 from ..agg import Aggs  # noqa: E402
 from ..agg.aggs import _iou_matrix as compute_iou_matrix  # noqa: E402,F401  (old name)

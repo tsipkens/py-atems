@@ -2,7 +2,6 @@
 
 import json
 import os
-import sys
 
 import numpy as np
 import pandas as pd
@@ -10,8 +9,6 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF = os.path.join(ROOT, 'tests', 'reference')
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
 
 import matplotlib  # noqa: E402
 matplotlib.use('Agg')

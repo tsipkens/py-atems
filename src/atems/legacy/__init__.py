@@ -15,7 +15,7 @@ restored where it changed:
   pp    : pcm, edm_sbs, hough_simple, hough_kook2 modify the Aggs in place
           and return the old values; seg_usamy returns the old tuples.
 
-The repo-root shims (`import tools`, `import agg`, `import pp`, used by old
-scripts) resolve to these modules. New code should use `from atems import
-tools, agg, pp`. See docs/CHANGES.md, section 9.
+Old scripts use `from atems.legacy import tools, agg, pp` in place of
+`import tools, agg, pp`. New code should use `from atems import tools, agg,
+pp`. See docs/CHANGES.md, section 9.
 """

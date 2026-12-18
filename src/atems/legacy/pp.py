@@ -9,7 +9,6 @@ from .. import pp as _pp
 
 globals().update({k: v for k, v in vars(_pp).items()
                   if not (k.startswith('__') and k.endswith('__'))})
-__path__ = []  # lets `import pp.pp` resolve through the root shim
 
 
 def _write_back(target, new, cols):

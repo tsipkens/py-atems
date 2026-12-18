@@ -13,7 +13,6 @@ from ..utils import as_list as _as_list
 # Everything from atems.tools (including its submodules tools.plot, ...).
 globals().update({k: v for k, v in vars(_tools).items()
                   if not (k.startswith('__') and k.endswith('__'))})
-__path__ = []  # lets `import tools.progress` resolve through the root shim
 
 from ..tools import draw, show as _show, Browser, MASK_COLOR  # noqa: E402
 from ..tools.image import to_rgb as _rgb  # noqa: E402,F401  (old name)

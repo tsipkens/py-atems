@@ -12,19 +12,17 @@ record that change in docs/CHANGES.md).
 
 import json
 import os
-import sys
 import warnings
 
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 warnings.simplefilter('ignore', DeprecationWarning)
 
-import tools  # noqa: E402
-import agg  # noqa: E402
-import pp  # noqa: E402
+# Written for the original (pre-package) code; the old signatures it uses
+# (tuple returns, in-place pp methods) are in atems.legacy.
+from atems.legacy import tools, agg, pp  # noqa: E402
 
 OUT = os.path.join(ROOT, 'tests', 'reference')
 

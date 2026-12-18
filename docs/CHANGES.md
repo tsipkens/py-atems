@@ -9,7 +9,9 @@ Legacy function names still work. They are thin wrappers around the new function
 > **Later:** the code is now the installable package `atems`
 > (`from atems import tools, agg, pp`), segmentation returns a `SegResult`, and the
 > `pp` methods return a new `Aggs`. See [section 9](#9-package-atems-return-types-and-legacy-module).
-> Examples in sections 1–8 use the older top-level imports, which still work from the repo root.
+> Examples in sections 1–8 use the older top-level imports (`import tools, agg, pp`); these
+> now read `from atems.legacy import tools, agg, pp` (old signatures) or
+> `from atems import tools, agg, pp` (current API).
 
 ---
 
@@ -371,11 +373,11 @@ the changes below are checked to leave computed values unchanged.
 | `tools.plot._as_list`, `tools.plot._per_image` used by `agg` | `atems.utils.as_list`, `atems.utils.per_image` (old names kept) |
 
 - `pyproject.toml` added; `environment.yml` now installs the package (`pip install --no-deps -e .`).
-- **Old imports still work from the repo root** (`import tools`, `import pp.pp as pp`,
-  `import config_usamy as config`, ...). The root files `tools.py`, `agg.py`, `pp.py`,
-  `det.py`, `dm_lib.py` and `config_usamy.py` are shims that alias the `atems` modules
-  (one module object, so `isinstance(x, agg.Aggs)` works with either import) and print a
-  `FutureWarning`. They work without installing the package.
+- **The old top-level imports are gone** (`import tools`, `import pp.pp as pp`,
+  `import config_usamy as config`, ...). Use `from atems.legacy import tools, agg, pp` for
+  the old signatures (section 9.4), or `from atems import ...`. The local `main_x_*`,
+  `main_test_*`, `working/` and `archive/` scripts were switched to `atems.legacy`. (Root
+  shim files that aliased the old names existed briefly and were removed.)
 - **Model files**: `atems.paths.MODEL_DIR` is `ATEMS_MODEL_DIR` (or the previous
   `MODEL_DIR`) if set, else `models/` at the repo root. Bug fixes:
   - setting `MODEL_DIR` previously raised a `TypeError` (string `/` path);
@@ -445,14 +447,14 @@ limited to the current API. `from atems.legacy import tools, agg, pp` gives view
 | `legacy.agg` | `seg_*` return the old tuples/lists; `seg_cnn`, `analyze_binary`, `compute_iou_matrix`; DataFrame helpers `get_binary`, `crop`, `autocrop`, `crop_agg`, `imshow`, `match`, `overlap` |
 | `legacy.pp` | `pcm`, `edm_sbs`, `hough_simple`, `hough_kook2` modify the `Aggs` in place and return the old values (`edm_sbs` → `(Aggs, dp_bin, S, S_fit)` with `dp_edm_tot`/`sg_edm_tot`; `hough_kook2` → `(Aggs, centers, radii)`); `seg_usamy` returns the old tuples |
 
-- **Old scripts need no changes.** The root shims (`import tools`, `import agg`,
-  `import pp`, `import pp.pp as pp`) resolve to these legacy views. Submodules
-  (`tools.progress`, `agg.aggs`, ...) and classes (`agg.Aggs`) are the real `atems` ones.
+- **Old scripts need one changed line:** `import tools, agg, pp` (or
+  `import agg, pp.pp as pp`) becomes `from atems.legacy import tools, agg, pp`, and
+  `import config_usamy as config` becomes `from atems import config_usamy as config`.
+  Classes and submodules (`agg.Aggs`, `tools.progress`, ...) are the real `atems` ones.
 - The old `Aggs` method names (`get_binary`, `get_crop`, `get_objects_by_image`,
   `imshow`, `imshow1`) still work on every `Aggs`. They are defined in
   `atems.legacy._aggs_methods` and mixed into `Aggs`.
 - `atems.pp` still accepts the DataFrame-based Aggs of earlier versions (with
   `imgs_binary`); the DataFrame mask helper is in `atems.legacy.agg`.
 - To retire the legacy layer: move scripts to `from atems import ...` and the new return
-  types, then delete `src/atems/legacy/`, the root shims and the `LegacyAggsMixin` base
-  of `Aggs`.
+  types, then delete `src/atems/legacy/` and the `LegacyAggsMixin` base of `Aggs`.
