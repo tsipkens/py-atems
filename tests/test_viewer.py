@@ -117,6 +117,67 @@ def test_aggs_view_labels_and_subset(aggs, kw):
         v.stop()
 
 
+def test_primaries(aggs, kw):
+    a = aggs.copy()
+    lab = a.labels[0]
+    row = a.df[a.df.img_id == 0].iloc[0]
+    r_in, c_in = np.argwhere(lab == row.label)[len(np.argwhere(lab == row.label)) // 2]
+    r_out, c_out = np.argwhere(lab == 0)[0]
+    # Hough-style circles (centers as row, col): one in the aggregate, one in background
+    a.meta['kook'] = {0: (np.array([[r_in, c_in], [r_out, c_out]]), np.array([10, 12]))}
+    # uSAMY-style records: local masks + crop_box; rejected and background ones dropped
+    disk = np.hypot(*np.mgrid[-8:9, -8:9]) <= 8
+
+    def rec(r, c, status='accepted'):
+        return {'mask': disk, 'crop_box': [int(c) - 8, int(r) - 8, int(c) + 9, int(r) + 9],
+                'status': status}
+    recs = [[] for _ in a.labels]
+    recs[0] = [rec(r_in, c_in), rec(r_out + 8, c_out + 8), rec(r_in, c_in, 'small_mask')]
+
+    v = a.view(img_ids=[0, 1], primaries={'Hough': 'kook', 'uSAMY': recs}, **kw)
+    try:
+        idx = json.loads(_get(v.url + 'index')[1])
+        assert idx[0]['pp'] == ['Hough', 'uSAMY'] and idx[1]['pp'] == ['uSAMY']
+        h = json.loads(_get(v.url + 'pp/0?m=Hough')[1])
+        assert h == [{'x': c_in + 0.5, 'y': r_in + 0.5, 'r': 10.0, 'a': int(row.label)}]
+        u = json.loads(_get(v.url + 'pp/0?m=uSAMY')[1])
+        assert len(u) == 1 and u[0]['d'].startswith('M') and u[0]['a'] == row.label
+        assert json.loads(_get(v.url + 'pp/1?m=uSAMY')[1]) == []
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _get(v.url + 'pp/0?m=nope')
+        assert e.value.code == 404
+    finally:
+        v.stop()
+
+    # only particles inside aggregates of the (filtered) table
+    sub = a[(a.df.img_id != 0) | (a.df.label != row.label)]
+    v = sub.view(img_ids=[0], primaries='kook', **kw)
+    try:
+        assert json.loads(_get(v.url + 'index')[1])[0]['pp'] == ['Hough (Kook)']
+        assert json.loads(_get(v.url + 'pp/0?m=Hough (Kook)'.replace(' ', '%20'))[1]) == []
+    finally:
+        v.stop()
+
+    with pytest.raises(ValueError, match='hough_simple'):
+        aggs.view(primaries='hough_simple', **kw)
+
+
+def test_hough_simple_stores_circles(aggs):
+    from atems import pp
+    big = aggs.sort('da', ascending=False)[:3]
+    out = pp.hough_simple(big)
+    circles = out.meta['hough_simple']
+    assert set(circles) <= set(big.df.img_id)
+    n = 0
+    for img_id, (centers, radii) in circles.items():
+        assert centers.shape == (len(radii), 2)
+        lab = big.labels[img_id]
+        kept = set(big.df.label[big.df.img_id == img_id])
+        assert all(lab[r, c] in kept for r, c in centers)  # image coordinates, inside
+        n += len(radii)
+    assert n > 0 and 'hough_simple' not in aggs.meta
+
+
 def test_view_paths_dtypes_missing_masks(tmp_path, kw):
     paths = sorted(os.path.join(ROOT, 'images', f) for f in os.listdir(os.path.join(ROOT, 'images'))
                    if f.lower().endswith('.tif'))[:2]

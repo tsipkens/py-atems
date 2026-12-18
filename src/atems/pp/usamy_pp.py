@@ -11,8 +11,9 @@ from ..agg.microsam import (
     MicroSAM, _rgb, _detections, square_window, local_box, pad_box, box_area,
 )
 from ..paths import model_path
+from ..tools.progress import tqdm2 as tqdm
 
-DEFAULT_CHECKPOINT = model_path("MicroSAM-pp", "PyTorch", "MSAM_PP_V1.pt")
+DEFAULT_CHECKPOINT = model_path("MicroSAM-pp", "PyTorch", "MSAM_PP_V1.weights.pt")  # from convert_checkpoint
 
 @dataclass(frozen=True)
 class PPOptions:
@@ -108,7 +109,10 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
         union = np.zeros(shape, bool)
         records = []
         initialized = False
-        for index, (box, confidence, class_id) in enumerate(zip(boxes, scores, classes)):
+        candidates = enumerate(zip(boxes, scores, classes))
+        if len(boxes):  # one progress bar per image, under the label above
+            candidates = tqdm(candidates, total=len(boxes))
+        for index, (box, confidence, class_id) in candidates:
             record = {'detection_index': index, 'box': box.copy(), 'class_id': int(class_id),
                       'source_detection_index': int(source_indices[index]),
                       'class_name': names[int(class_id)], 'yolo_confidence': float(confidence),
@@ -148,12 +152,6 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
                         union[y1:y2, x1:x2] |= mask
             if return_particles:
                 records.append(record)
-            if (index + 1) % 25 == 0 or index + 1 == len(boxes):
-                print(
-                    f"  image {image_index}/{len(imgs)}: "
-                    f"{index + 1}/{len(boxes)} candidates processed",
-                    flush=True,
-                )
         binaries.append(union)
         particles.append(records)
     return (binaries, particles) if return_particles else binaries

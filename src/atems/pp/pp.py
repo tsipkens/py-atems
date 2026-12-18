@@ -351,6 +351,10 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
     """
     Circular Hough transform on each aggregate's mask outline; returns a new
     Aggs with dp_hough_simple (mean circle diameter inside the aggregate).
+    The circles kept for each image (inside their aggregate, image pixel
+    coordinates) are in aggs.meta['hough_simple'][img_id] = (centers, radii),
+    centers as (row, col), as for hough_kook2. aggs.view(primaries='hough_simple')
+    draws them.
     CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs; returns a
     new Aggs (input not modified).
     """
@@ -358,6 +362,7 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
     opts = opts or {'rmax': 50, 'rmin': 8, 'sens_val': 0.75}
     radii_range = np.arange(opts['rmin'] * 2, opts['rmax'])
     out = np.full(len(Aggs), np.nan)
+    circles = {}  # img_id -> lists of (row, col) centres and radii
 
     for k, aa in enumerate(tqdm(list(Aggs.index))):
         pad = 50  # skimage's peak finder fails on very small images
@@ -369,13 +374,23 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
         cx, cy, radii = cx[inside], cy[inside], radii[inside]
         out[k] = Aggs.loc[aa, 'pixsize'] * np.mean(2 * radii) if len(radii) else np.nan
 
+        row = Aggs.loc[aa]
+        if not {'c0', 'r0', 'img_id'} <= set(row.index):  # legacy DataFrame
+            continue
+        ox, oy = max(int(row['c0']) - pad, 0), max(int(row['r0']) - pad, 0)  # crop offset
+        c = circles.setdefault(int(row['img_id']), ([], []))
+        c[0].extend(zip(cy + oy, cx + ox))
+        c[1].extend(radii)
+
         if f_plot and len(radii) and hasattr(Aggs, 'show_agg'):
-            row = Aggs.loc[aa]
             b = Aggs.show_agg(aa, pad=pad)
-            ox, oy = max(row['c0'] - pad, 0), max(row['r0'] - pad, 0)
             tools.add_circles(b.axes[0], cx + ox, cy + oy, radii, color='r', lw=0.8)
 
     Aggs['dp_hough_simple'] = out
+    if hasattr(Aggs, 'meta'):
+        Aggs.meta['hough_simple'] = {
+            i: (np.asarray(c, dtype=int).reshape(-1, 2), np.asarray(r))
+            for i, (c, r) in circles.items()}
     print('\n')
     return Aggs
 

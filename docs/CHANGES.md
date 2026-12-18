@@ -504,6 +504,21 @@ viewer.stop()
   opacity slider), `s` toggles the scale bar, the mouse
   wheel zooms and dragging pans (full resolution loads when zoomed in), `l` locks the view
   across images, `t` toggles the thumbnail strip, and `?` shows help.
+- **Primary particles.** `aggs.view(primaries=...)` adds a *Shade: Aggregates | Primaries*
+  toggle (`p`). In Primaries mode the aggregate fill is hidden, the primary particles are
+  filled and outlined in one colour each, and the aggregate outline turns black.
+  Only particles centred inside an aggregate of the table are shown, so filtering the
+  `Aggs` filters them too. The fill and outline sliders apply to whichever is shaded.
+  Sources: `'kook'` (`pp.hough_kook2`, from `aggs.meta['kook']`), `'hough_simple'`, a uSAMY
+  `SegResult` from `pp.seg_usamy(..., return_particles=True)` (overlapping particles stay
+  separate), or a per-image list of `(centers, radii)`, uSAMY records or label images. A dict
+  `{'Hough': 'kook', 'uSAMY': seg_pp}` adds a method menu (`Shift+P` cycles). The particles
+  are sent as small JSON (circles or contour paths in image pixels) and drawn as SVG, with
+  outlines a constant ~1.5 screen px wide at any zoom. `atems.view(..., primaries=...)`
+  accepts the same per-image sources.
+- **`pp.hough_simple`** now also stores its circles in image coordinates,
+  `aggs.meta['hough_simple'][img_id] = (centers, radii)` (as `hough_kook2`). `dp_hough_simple`
+  is unchanged.
 - **Speed.** Images are converted to ~1000 px JPEG previews and palette-PNG masks on demand,
   cached on disk (`%TEMP%/atems_viewer_cache`, cleared with `atems.viewer.clear_cache()`),
   and pre-warmed in a thread pool. Neighbouring images are prefetched.
@@ -511,3 +526,34 @@ viewer.stop()
   working directory, or at `flags_path=`.
 - It uses the standard library only (`http.server`), listening on 127.0.0.1 from port 8765,
   or the next free port.
+
+---
+
+## 11. MicroSAM weights-only checkpoints
+
+The MicroSAM models (`MSAM_512_V2.pt`, its `.safe.pt` copy and `MSAM_PP_V1.pt`) are full
+torch_em training checkpoints. Besides the weights, they pickle the trainer setup, including
+the training datasets. Loading them with `weights_only=False` rebuilt those datasets, which
+printed `UserWarning: SegmentationDataset could not be deserialized because of missing
+D:/TEM Image Processing/...`. It could also run arbitrary code from the file.
+
+- **`atems.agg.microsam.convert_checkpoint(src, dst=None)`** saves only `model_state` and
+  `decoder_state` to `<stem>.weights.pt` (413 MB instead of 1.24 GB). Run it once per
+  checkpoint, and only on files from a trusted source. The weights are bit-identical to the
+  originals (verified for all three files).
+- **`MicroSAM`** loads via `load_weights()`, which calls `torch.load(..., weights_only=True)`. The
+  warning cannot occur. A full training checkpoint now raises a `ValueError` that points to
+  `convert_checkpoint`.
+- The defaults are now `MicroSAM-seg/PyTorch/MSAM_512_V2.weights.pt` (`agg.seg_usamy`) and
+  `MicroSAM-pp/PyTorch/MSAM_PP_V1.weights.pt` (`pp.seg_usamy`).
+- `models/` is not in git. On a new machine, run the conversion once:
+
+```python
+from atems.agg.microsam import convert_checkpoint
+convert_checkpoint('models/MicroSAM-seg/Pytorch/MSAM_512_V2.pt')
+convert_checkpoint('models/MicroSAM-pp/Pytorch/MSAM_PP_V1.pt')
+```
+
+- `StandaloneMicroSAM` loads through micro_sam's own loader and is unchanged. Its checkpoint
+  is not yet in `models/`. When it is added, convert it the same way: the output keeps
+  `decoder_state`, which micro_sam needs.

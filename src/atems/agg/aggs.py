@@ -506,7 +506,7 @@ class Aggs(LegacyAggsMixin):
                             title_cols=('da', 'Rg', f'dp_{dp_type}' if dp_type else 'dp'),
                             **kwargs)
 
-    def view(self, img_ids=None, **kwargs):
+    def view(self, img_ids=None, primaries=None, **kwargs):
         """
         Scroll through the images in the browser viewer (atems.viewer), with
         each image's aggregates as a colour-per-aggregate mask and a scale bar.
@@ -515,14 +515,47 @@ class Aggs(LegacyAggsMixin):
         img_ids  : images to include (default: all images, including ones
                    without aggregates). Masks show only aggregates in this table,
                    so aggs[aggs.da > 50].view() shows just the large ones.
+        primaries : primary particles to shade instead of the aggregates (Shade
+                   toggle, key p; the aggregate outline turns black). One source
+                   or a dict {name: source} to switch between methods:
+                     'kook' / 'hough_simple'  circles from pp.hough_kook2 /
+                                              pp.hough_simple (aggs.meta)
+                     SegResult                pp.seg_usamy(..., return_particles=True)
+                     list per img_id          (centers, radii), uSAMY records or labels
+                   Only particles centred inside an aggregate of this table are shown.
         **kwargs : passed to atems.viewer.view (flags_path, port, open_browser, ...).
 
         Returns a Viewer: .show() embeds it in a notebook, .flagged_indices gives
         flagged img_ids (e.g. aggs.query('img_id not in @bad')), .stop().
         """
         from ..viewer.server import view, _common_dir
+        from ..viewer.primaries import default_name
         ids = list(range(len(self.labels))) if img_ids is None else \
             [int(i) for i in np.atleast_1d(img_ids)]
+
+        def pp_source(src):  # -> one entry per viewed image
+            if isinstance(src, str):
+                key = {'hough': 'kook', 'hough_kook2': 'kook', 'simple': 'hough_simple'}.get(
+                    src.lower(), src.lower())
+                if key not in self.meta:
+                    raise ValueError(f"No '{key}' circles in aggs.meta; run "
+                                     f"aggs = pp.{'hough_kook2' if key == 'kook' else key}(aggs) first.")
+                return [self.meta[key].get(i) for i in ids]
+            if type(src).__name__ == 'SegResult':
+                src = (src.extra or {}).get('particles')
+                if src is None:
+                    raise ValueError('The SegResult has no particle records; run '
+                                     'pp.seg_usamy(..., return_particles=True).')
+            src = list(src)
+            if len(src) != len(self.labels):
+                raise ValueError(f'primaries: {len(src)} entries for {len(self.labels)} images '
+                                 '(give one per img_id).')
+            return [src[i] for i in ids]
+
+        if primaries is not None:
+            if not isinstance(primaries, dict):
+                primaries = {default_name(primaries): primaries}
+            primaries = {k: pp_source(v) for k, v in primaries.items()}
         keep = {k: g.label.values for k, g in self.df.groupby('img_id')}
 
         def mask(i):
@@ -536,7 +569,8 @@ class Aggs(LegacyAggsMixin):
                  if self.fnames[i] else f'img_{i:04d}' for i in ids]
         return view([self.image(i) for i in ids], [mask(i) for i in ids],
                     pixsizes=[self.pixsizes[i] for i in ids], names=names, ids=ids,
-                    flags_dir=_common_dir([self.fnames[i] for i in ids]), **kwargs)
+                    flags_dir=_common_dir([self.fnames[i] for i in ids]),
+                    primaries=primaries, **kwargs)
 
     def to_napari(self, viewer=None):
         """

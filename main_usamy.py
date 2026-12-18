@@ -25,3 +25,7 @@ seg_pp = pp.seg_usamy(imgs, pixsizes, aggregate_masks=seg, yolo_opts=config.PP_Y
 if config.SHOW_RESULTS:
     tools.show(imgs, seg.binary, instances=seg_pp.extra['particles'], pixsizes=pixsizes, fill=0)
 plt.show()
+
+# To run in veiwer. 
+# viewer = aggs.view(primaries=seg_pp)
+# viewer.show()

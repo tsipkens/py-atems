@@ -8,7 +8,9 @@ Endpoints
     GET  /img/{i}          ~1000 px wide JPEG; ?full=1 full resolution; ?thumb=1 160 px
     GET  /mask/{i}         palette PNG (index 0 transparent); ?full=1 full resolution
     GET  /outline/{i}      mask outlines, same colours; ?full=1 full resolution
-    POST /flag             {"i": 3, "flag": true}  -> persisted to flags.json
+    GET  /pp/{i}?m=name    primary particles of method `name` as JSON shapes
+                           [{x, y, r} | {d}, a] in full-res pixels (see primaries.py)
+    POST /flag            {"i": 3, "flag": true}  -> persisted to flags.json
     POST /hello, /ping, /bye   page open / alive / closed (body: page id); for Viewer.wait()
 """
 import json
@@ -26,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 
 from . import convert as cv
+from . import primaries as ppx
 
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
 DEFAULT_CACHE = os.path.join(tempfile.gettempdir(), 'atems_viewer_cache')
@@ -68,11 +71,13 @@ class Dataset:
 
     def __init__(self, images, masks=None, names=None, pixsizes=None, ids=None,
                  flags_path='flags.json', cache_dir=None, preview_width=cv.PREVIEW_WIDTH,
-                 workers=None):
+                 workers=None, primaries=None):
         images = list(images)
         n = len(images)
         if n == 0:
             raise ValueError('No images to view.')
+        self.primaries = ppx.normalize(primaries, n)   # {name: per-image input}
+        self._pp_cache = {}                             # (name, i, mask key) -> JSON bytes
         masks = [None] * n if masks is None else list(masks)
         if len(masks) != n:
             raise ValueError(f'{n} images but {len(masks)} masks.')
@@ -170,12 +175,27 @@ class Dataset:
         return self.cache.get_or_make(
             key, 'png', lambda: cv.encode_outline(cv.read_array(self.masks[i]), width, thick))
 
+    def pp_json(self, name, i):
+        """Primary particles of method `name` in image i as JSON bytes (kept in memory;
+        only particles centred inside an aggregate of the displayed mask)."""
+        key = (name, i, self.keys_mask[i])
+        out = self._pp_cache.get(key)
+        if out is None:
+            m = None if self.masks[i] is None else cv.read_array(self.masks[i])
+            if m is not None and m.ndim == 3:
+                m = m[..., 0]
+            shapes = ppx.for_image(self.primaries[name][i], m)
+            out = self._pp_cache[key] = json.dumps(shapes, separators=(',', ':')).encode()
+        return out
+
     def warm(self, i):
         try:
             self.image_file(i, 'thumb')
             self.image_file(i, 'preview')
             self.mask_file(i, 'preview')
             self.outline_file(i, 'preview')
+            for name in self.primaries:
+                self.pp_json(name, i)
         except Exception as e:  # never kill the pool; the request will report it
             print(f'[atems.viewer] pre-warm failed for {self.names[i]}: {e}')
 
@@ -183,7 +203,8 @@ class Dataset:
         return [{'i': i, 'name': x, 'h': self.shapes[i][0], 'w': self.shapes[i][1],
                  'pixsize': self.pixsizes[i], 'v': self.keys_img[i][:12],
                  'mv': (self.keys_mask[i] or '')[:12], 'has_mask': self.masks[i] is not None,
-                 'flag': bool(self._flags.get(x))}
+                 'flag': bool(self._flags.get(x)),
+                 'pp': [k for k, v in self.primaries.items() if v[i] is not None]}
                 for i, x in enumerate(self.names)]
 
 
@@ -284,6 +305,15 @@ class _Handler(BaseHTTPRequestHandler):
                     if fn is None:
                         return self._json({'error': 'no mask'}, 404)
                     self._file(fn, 'image/png')
+                return
+            m = re.fullmatch(r'/pp/(\d+)', url.path)
+            if m:
+                i = self._index_arg(m)
+                if i is not None:
+                    name = q.get('m', '')
+                    if name not in self.ds.primaries:
+                        return self._json({'error': f'no primaries {name!r}'}, 404)
+                    self._send(200, self.ds.pp_json(name, i), 'application/json', 'no-cache')
                 return
             self._json({'error': 'not found'}, 404)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -433,7 +463,7 @@ def _common_dir(paths):
 
 def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=None,
          flags_dir=None, port=8765, cache_dir=None, preview_width=cv.PREVIEW_WIDTH,
-         open_browser=False, prewarm=True):
+         open_browser=False, prewarm=True, primaries=None):
     """
     Browse images (+ masks) in a local web viewer, served from a background thread.
 
@@ -451,11 +481,17 @@ def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=
     names    : ids written to flags.json (default: file stems, else img_0000).
     flags_path : where flags are saved (default: flags.json next to the image
                files, else in the working directory).
+    primaries : primary particles, shaded instead of the aggregates with the
+               Shade toggle (key p). A uSAMY SegResult (return_particles=True),
+               a list with one entry per image (Hough (centers, radii), uSAMY
+               records or a label image), or a dict {name: one of these} to
+               switch between methods. Only particles centred inside a mask
+               region are shown. With an Aggs, also 'kook' / 'hough_simple'.
     """
     if hasattr(images, 'labels') and hasattr(images, 'df'):  # Aggs
         return images.view(flags_path=flags_path, port=port, cache_dir=cache_dir,
                            preview_width=preview_width, open_browser=open_browser,
-                           prewarm=prewarm)
+                           prewarm=prewarm, primaries=primaries)
     if hasattr(images, '_fields') and 'pixsizes' in images._fields:  # ImageSet
         pixsizes = images.pixsizes if pixsizes is None else pixsizes
         names = images.fnames if names is None else names
@@ -475,7 +511,8 @@ def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=
         flags_path = os.path.join(flags_dir, 'flags.json')
 
     t0 = time.time()
-    ds = Dataset(images, masks, names, pixsizes, ids, flags_path, cache_dir, preview_width)
+    ds = Dataset(images, masks, names, pixsizes, ids, flags_path, cache_dir, preview_width,
+                 primaries=primaries)
     token = os.urandom(8).hex()
     presence = Presence()
     handler = type('Handler', (_Handler,), {'ds': ds, 'token': token, 'presence': presence})

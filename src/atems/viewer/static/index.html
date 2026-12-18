@@ -71,6 +71,19 @@
   .btn.on { background: var(--flag); border-color: var(--flag); color: #0B1220; font-weight: 500; }
   .btn.on kbd { color: #0B1220; border-color: #0B122055; }
   .btn.on:hover { background: color-mix(in srgb, var(--flag) 88%, #000); }
+  /* segmented control (Shade: Aggregates | Primaries) and method select */
+  .seg { display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 2px;
+    border: var(--stroke) solid var(--line); border-radius: 99px; }
+  .seg .lbl { color: var(--muted); font-size: 13px; padding: 0 6px 0 9px; display: inline-flex; gap: 6px;
+    align-items: center; }
+  .seg button { height: 100%; padding: 0 11px; border: 0; border-radius: 99px; background: none;
+    color: var(--muted); cursor: pointer; font-size: 13px; transition: background 0.12s, color 0.12s; }
+  .seg button:hover { background: var(--hover); color: var(--ink); }
+  .seg button.on { background: var(--ink); color: var(--bg); }
+  select { height: 30px; padding: 0 10px; border: var(--stroke) solid var(--line); border-radius: 99px;
+    background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+  select:hover { background: var(--hover); }
+  [hidden] { display: none !important; }
   kbd { font: 500 11px / 1 var(--font); color: var(--muted); padding: 2px 5px;
     border: var(--stroke) solid var(--line); border-radius: 5px; }
 
@@ -83,7 +96,17 @@
   #mask { opacity: var(--opacity); }
   #outline { opacity: var(--ooutline); }
   #layer.pixelated img { image-rendering: pixelated; }
-  #layer.nomask #mask, #layer.nomask #outline { display: none; }
+  #layer.nomask #mask, #layer.nomask #outline, #layer.nomask #pp { display: none; }
+  /* primaries: vector shapes in image pixels; stroke width kept ~1.5 screen px (--ppw) */
+  #pp { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible;
+    pointer-events: none; display: none; }
+  #pp > * { fill-opacity: var(--opacity); stroke-opacity: var(--ooutline); stroke-width: var(--ppw, 1.5px);
+    stroke-linejoin: round; }
+  #layer.ppmode #pp { display: block; }
+  #layer.ppmode #mask { display: none; }
+  /* aggregates: black, and a bit stronger than the slider so it reads under the primaries */
+  #layer.ppmode #outline { filter: brightness(0); opacity: calc(var(--ooutline) * 1.5); }
+  #layer.nomask #pp { display: none; }
   #scalebar { position: absolute; left: 16px; bottom: 14px; color: #fff; font-size: 16px;
     font-weight: 600; text-align: center; pointer-events: none;
     text-shadow: 0 0 3px #000, 0 0 2px #000; }       /* faint halo: legible if over the image */
@@ -134,6 +157,15 @@
       <label class="slider">Fill <input type="range" id="opacity" min="0" max="1" step="0.05" value="0.2"></label>
       <label class="slider">Outline <kbd>o</kbd> <input type="range" id="ooutline" min="0" max="1" step="0.05" value="0.6"></label>
     </div>
+    <div class="group" id="ppgroup" hidden>
+      <div class="seg" id="shade" title="Shade aggregates or primary particles (p)">
+        <span class="lbl">Shade <kbd>p</kbd></span>
+        <button data-pp="0" class="on">Aggregates</button>
+        <button data-pp="1">Primaries</button>
+      </div>
+      <select id="ppmethod" title="Primary-particle method (Shift+P)" hidden></select>
+      <span id="ppcount" class="count"></span>
+    </div>
     <div class="group">
       <label class="chip"><input type="checkbox" id="lockview"> Lock view <kbd>l</kbd></label>
       <span id="nflag" class="count">0 flagged</span>
@@ -142,7 +174,7 @@
     </div>
   </header>
   <div id="view">
-    <div id="layer"><img id="base" alt=""><img id="mask" alt=""><img id="outline" alt=""></div>
+    <div id="layer"><img id="base" alt=""><img id="mask" alt=""><img id="outline" alt=""><svg id="pp" preserveAspectRatio="none"></svg></div>
     <div id="scalebar" class="hidden"><div class="bar"></div><span></span></div>
     <div id="status"></div>
     <div id="help">
@@ -153,6 +185,7 @@
       <kbd>f</kbd> toggle flag<br>
       <kbd>m</kbd> toggle mask (fill + outline), <kbd>[</kbd>/<kbd>]</kbd> fill opacity<br>
       <kbd>o</kbd> toggle outline (slider sets its opacity)<br>
+      <kbd>p</kbd> shade aggregates / primary particles, <kbd>Shift</kbd>+<kbd>P</kbd> next method<br>
       <kbd>s</kbd> toggle scale bar<br>
       wheel / <kbd>+</kbd>/<kbd>-</kbd> zoom, drag to pan, <kbd>0</kbd> or double-click to fit<br>
       <kbd>l</kbd> lock view (keep zoom/pan between images)<br>
@@ -173,6 +206,9 @@ let showMask = true, opacity = 0.2, locked = false, showScale = true;
 let oOpacity = 0.6, oLast = 0.6;            // outline opacity (o toggles 0 <-> last)
 let vs = { s: 1, tx: 0, ty: 0 };            // view transform (scale relative to full-res pixels)
 const keep = new Map();                     // prefetch Image objects (prevents GC/cancel)
+let ppMode = false, ppMethod = null, ppMethods = [];
+const ppCache = new Map();                  // "method|i|mv" -> Promise of shapes
+const ppDone = new Map();                   // same key -> shapes, once loaded
 
 const imgURL = (it, q = "") => `/img/${it.i}?v=${it.v}${q}`;
 const maskURL = (it, q = "") => `/mask/${it.i}?v=${it.mv}${q}`;
@@ -182,6 +218,8 @@ const outlineURL = (it, q = "") => `/outline/${it.i}?v=${it.mv}${q}`;
 async function loadIndex() {
   const r = await fetch("/index");
   items = await r.json();
+  ppCache.clear(); ppDone.clear();
+  setupPP();
   buildStrip();
   const h = parseInt(location.hash.slice(1));
   go(Number.isFinite(h) ? h : cur, true);
@@ -226,6 +264,7 @@ function go(i, force = false) {
   $("name").textContent = it.name;
   updateFlagUI();
   updateScale();
+  drawPP();
   for (const [k, el] of [...strip.children].entries()) el.classList.toggle("cur", k === i);
   centerThumb(i);
   maybeLoadFull();
@@ -246,6 +285,7 @@ function prefetch(i) {
     if (!it) continue;
     want.add(imgURL(it));
     if (it.has_mask) { want.add(maskURL(it)); want.add(outlineURL(it)); }
+    if (ppMode && it.pp.includes(ppMethod)) ppFetch(it, ppMethod);
   }
   for (const u of want) if (!keep.has(u)) { const im = new Image(); im.src = u; keep.set(u, im); }
   for (const u of keep.keys()) if (!want.has(u)) keep.delete(u);   // browser cache keeps bytes
@@ -303,9 +343,70 @@ function setOutline(o) {
   document.documentElement.style.setProperty("--ooutline", oOpacity);
 }
 
+// ---------- primary particles (SVG over the image, in full-res image pixels) ----------
+function setupPP() {
+  ppMethods = [...new Set(items.flatMap((it) => it.pp || []))];
+  $("ppgroup").hidden = !ppMethods.length;
+  if (!ppMethods.includes(ppMethod)) ppMethod = ppMethods[0] ?? null;
+  const sel = $("ppmethod");
+  sel.hidden = ppMethods.length < 2;
+  sel.innerHTML = "";
+  for (const m of ppMethods) sel.add(new Option(m, m, false, m === ppMethod));
+  if (!ppMethods.length) setShade(false);
+}
+function ppFetch(it, m) {
+  const key = `${m}|${it.i}|${it.mv}`;
+  if (!ppCache.has(key)) {
+    ppCache.set(key, fetch(`/pp/${it.i}?m=${encodeURIComponent(m)}`)
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then((s) => { ppDone.set(key, s); return s; })
+      .catch((e) => { ppCache.delete(key); status("primaries not loaded: " + e); return []; }));
+  }
+  return { key, promise: ppCache.get(key) };
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+function ppSVG(shapes) {
+  // One colour per particle (golden-angle hues), so neighbours separate.
+  return shapes.map((s, k) => {
+    const c = `hsl(${(k * 137.508) % 360} 85% 62%)`;
+    return s.d ? `<path d="${esc(s.d)}" fill="${c}" stroke="${c}" fill-rule="evenodd"/>`
+               : `<circle cx="${+s.x}" cy="${+s.y}" r="${+s.r}" fill="${c}" stroke="${c}"/>`;
+  }).join("");
+}
+function drawPP() {
+  const svg = $("pp"), it = items[cur], cnt = $("ppcount");
+  if (!it || !ppMode || !it.pp.includes(ppMethod)) {
+    svg.innerHTML = ""; cnt.textContent = ppMode ? "none here" : ""; return;
+  }
+  svg.setAttribute("viewBox", `0 0 ${it.w} ${it.h}`);
+  const i = cur, m = ppMethod, { key, promise } = ppFetch(it, m);
+  const show = (s) => {
+    if (cur !== i || ppMethod !== m || !ppMode) return;
+    svg.innerHTML = ppSVG(s);
+    cnt.textContent = `${s.length} primar${s.length === 1 ? "y" : "ies"}`;
+  };
+  if (ppDone.has(key)) return show(ppDone.get(key));
+  svg.innerHTML = ""; cnt.textContent = "…";
+  promise.then(show);
+}
+function setShade(pp) {
+  ppMode = !!pp && ppMethods.length > 0;
+  layer.classList.toggle("ppmode", ppMode);
+  for (const b of $("shade").querySelectorAll("button")) b.classList.toggle("on", (b.dataset.pp === "1") === ppMode);
+  drawPP();
+  if (ppMode) prefetch(cur);
+}
+function setMethod(m) {
+  if (!ppMethods.includes(m)) return;
+  ppMethod = m; $("ppmethod").value = m;
+  drawPP();
+  if (ppMode) prefetch(cur);
+}
+
 // ---------- zoom / pan ----------
 function apply() {
   layer.style.transform = `translate(${vs.tx}px, ${vs.ty}px) scale(${vs.s})`;
+  document.documentElement.style.setProperty("--ppw", (1.5 / vs.s).toFixed(4) + "px");
   layer.classList.toggle("pixelated", vs.s >= 2);
   updateScale();
   status(`${Math.round(vs.s * 100)}%${fullLoaded ? " · full res" : ""}`);
@@ -393,11 +494,14 @@ $("showmask").onchange = (e) => setMask(e.target.checked);
 $("opacity").oninput = (e) => setOpacity(+e.target.value);
 $("ooutline").oninput = (e) => setOutline(+e.target.value);
 $("lockview").onchange = (e) => { locked = e.target.checked; };
+for (const b of $("shade").querySelectorAll("button")) b.onclick = () => setShade(b.dataset.pp === "1");
+$("ppmethod").onchange = (e) => { setMethod(e.target.value); e.target.blur(); };
 $("flagbtn").onclick = () => toggleFlag();
 $("helpbtn").onclick = () => $("help").classList.toggle("show");
 
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && e.target.type !== "checkbox" && e.target.type !== "range") return;
+  if (e.target.tagName === "SELECT") return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const W = view.clientWidth / 2, H = view.clientHeight / 2;
   const k = e.key;
@@ -408,6 +512,12 @@ document.addEventListener("keydown", (e) => {
   else if (k === "f" || k === " ") toggleFlag();
   else if (k === "m") setMask(!showMask);
   else if (k === "o") setOutline(oOpacity > 0 ? 0 : oLast);
+  else if (k === "p") setShade(!ppMode);
+  else if (k === "P" && ppMethods.length) {
+    setMethod(ppMethods[(ppMethods.indexOf(ppMethod) + 1) % ppMethods.length]);
+    if (!ppMode) setShade(true);
+    status(ppMethod);
+  }
   else if (k === "s") { showScale = !showScale; updateScale(); }
   else if (k === "[") setOpacity(opacity - 0.1);
   else if (k === "]") setOpacity(opacity + 0.1);

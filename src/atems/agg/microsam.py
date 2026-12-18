@@ -17,8 +17,11 @@ import numpy as np
 
 import warnings
 
-__all__ = ["MicroSAM", "StandaloneMicroSAM", "segment_standalone", "segment_usamy"]
-DEFAULT_CHECKPOINT = model_path("MicroSAM-seg", "PyTorch", "MSAM_512_V2.safe.pt")
+__all__ = ["MicroSAM", "StandaloneMicroSAM", "segment_standalone", "segment_usamy",
+           "convert_checkpoint", "load_weights"]
+# Weights-only files made with convert_checkpoint() from the torch_em training
+# checkpoints (MSAM_512_V2.pt / .safe.pt), which also pickle the training datasets.
+DEFAULT_CHECKPOINT = model_path("MicroSAM-seg", "PyTorch", "MSAM_512_V2.weights.pt")
 STANDALONE_CHECKPOINT = model_path("MicroSAM-seg", "PyTorch", "microsam_standalone.pt")  # NOTE: currently not included
 
 @dataclass(frozen=True)
@@ -105,6 +108,63 @@ def _images(imgs, pixsizes):
 from ..tools.image import to_rgb as _rgb  # shared implementation (was duplicated here)
 
 
+# Parts of a torch_em checkpoint needed for inference (tensors only).
+_WEIGHT_KEYS = ("model_state", "decoder_state")
+
+
+def convert_checkpoint(src, dst=None):
+    """
+    Save only the weights of a torch_em/micro_sam training checkpoint.
+
+    Training checkpoints also pickle the trainer setup ('init'), including the
+    training datasets. Loading them rebuilds those datasets, which warns when
+    the training data are missing ("SegmentationDataset could not be
+    deserialized ...") and needs weights_only=False, which can run arbitrary
+    code. The output keeps model_state (and decoder_state, if present) and
+    loads with torch.load(..., weights_only=True).
+
+    Only run this on checkpoints from a trusted source. dst defaults to
+    <src stem>.weights.pt next to src. Returns the output path.
+    """
+    import torch
+    src = Path(src)
+    dst = Path(dst) if dst is not None else src.with_name(src.name.split(".")[0] + ".weights.pt")
+    if dst.resolve() == src.resolve():
+        raise ValueError("dst must differ from src.")
+    with warnings.catch_warnings():
+        # Expected here and harmless: the datasets in 'init' are discarded.
+        warnings.filterwarnings("ignore", message="SegmentationDataset could not be deserialized")
+        state = torch.load(str(src), map_location="cpu", weights_only=False)
+    if not isinstance(state, dict):
+        raise ValueError(f"Expected a checkpoint dictionary in {src}.")
+    if not any(k in state for k in _WEIGHT_KEYS):
+        state = {"model_state": state.get("state_dict", state)}
+    out = {k: {name: t.detach().clone() for name, t in state[k].items()}
+           for k in _WEIGHT_KEYS if k in state}
+    torch.save(out, str(dst))
+    return dst
+
+
+def load_weights(checkpoint):
+    """
+    Load a weights-only MicroSAM checkpoint with torch.load(weights_only=True).
+    Returns the full dict (model_state, optional decoder_state).
+    """
+    import pickle
+    import torch
+    try:
+        state = torch.load(str(checkpoint), map_location="cpu", weights_only=True)
+    except pickle.UnpicklingError as exc:
+        raise ValueError(
+            f"{checkpoint} is a full training checkpoint (it pickles the training setup). "
+            "Convert it once with atems.agg.microsam.convert_checkpoint(path) and use the "
+            "resulting .weights.pt file."
+        ) from exc
+    if not isinstance(state, dict):
+        raise ValueError("Expected a SAM weights dictionary.")
+    return state
+
+
 class MicroSAM:
     """
     Reusable fine-tuned SAM model, loaded once and shared across calls.
@@ -122,10 +182,7 @@ class MicroSAM:
             ) from exc
         
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        state = torch.load(str(checkpoint), map_location="cpu", weights_only=False)
-        if not isinstance(state, dict):
-            raise ValueError("Expected a SAM weights dictionary.")
-        
+        state = load_weights(checkpoint)
         state = state.get("model_state", state.get("state_dict", state))
         state = {key.removeprefix("sam."): value for key, value in state.items()}
         if model_type not in sam_model_registry:

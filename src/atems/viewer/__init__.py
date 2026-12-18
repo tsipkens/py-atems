@@ -13,6 +13,11 @@ The page is keyboard driven: arrows to move, f to flag, m to toggle the mask,
 (full resolution loads when zoomed in), ? for help. Flags are saved to
 flags.json at once.
 
+Primary particles: aggs.view(primaries='kook') (or 'hough_simple', a uSAMY
+SegResult, or {'Hough': 'kook', 'uSAMY': seg_pp}) adds a Shade toggle (p):
+primaries are shaded instead of the aggregates, whose outline turns black.
+See primaries.py for the accepted inputs.
+
 It is for fast inspection. For detailed, saveable figures with vector
 annotations use tools.show / aggs.show / aggs.gallery.
 

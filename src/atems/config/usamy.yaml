@@ -25,7 +25,9 @@ yolo:
   iou_threshold: 0.70
   checkpoint_path: null   # null uses det/Config/detectV5.onnx
 
-# YGMAP-seg MicroSAM (agg.seg_usamy). null uses MSAM_512_V2.safe.pt.
+# YGMAP-seg MicroSAM (agg.seg_usamy). null uses MSAM_512_V2.weights.pt.
+# A checkpoint must be weights-only; convert a training checkpoint once with
+# atems.agg.microsam.convert_checkpoint(path).
 ygmap:
   checkpoint: null
   opts:
@@ -61,7 +63,7 @@ pp_yolo:
 
 # Primary-particle MicroSAM (pp.seg_usamy), a separate fine-tuned checkpoint.
 ygmap_pp:
-  checkpoint: null        # null uses MSAM_PP_V1.pt
+  checkpoint: null        # null uses MSAM_PP_V1.weights.pt
   opts:
     window_size: 128
     box_padding_fraction: 0.25
