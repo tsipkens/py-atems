@@ -23,6 +23,17 @@ class tqdm2(tqdm):
         kwargs.setdefault('file', sys.stdout)
         super().__init__(*args, **kwargs)
 
+    @property
+    def _block(self):
+        # '█' cannot be written to e.g. a cp1252 console or redirected stdout on
+        # Windows (UnicodeEncodeError); fall back to '#' there.
+        enc = getattr(getattr(self, 'fp', None), 'encoding', None) or 'ascii'
+        try:
+            '█'.encode(enc)
+            return '█'
+        except (UnicodeEncodeError, LookupError):
+            return '#'
+
     def format_meter(self, n, total, elapsed, **kwargs):
         if not total:
             return super().format_meter(n, total, elapsed, **kwargs)
@@ -30,7 +41,8 @@ class tqdm2(tqdm):
         frac = n / total
         filled = int(25 * frac)
         colour = GREEN if frac >= 1 else BLUE
-        bar = colour + "█" * filled + RESET + GRAY + "█" * (25 - filled) + RESET
+        b = self._block
+        bar = colour + b * filled + RESET + GRAY + b * (25 - filled) + RESET
 
         rate = n / elapsed if elapsed > 0 else 0
         remaining = self.format_interval((total - n) / rate) if rate > 0 else "??:??"

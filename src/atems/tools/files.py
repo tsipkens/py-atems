@@ -99,7 +99,12 @@ def detect_footer_scale(Imgs):
     print('Looking for footers/scale:')
     import pytesseract
     from pytesseract import Output
-    pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+    # CHANGED: the executable comes from TESSERACT_CMD, else the usual Windows
+    # install path if it exists, else whatever 'tesseract' is on the PATH.
+    win_default = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+    cmd = os.getenv('TESSERACT_CMD') or (win_default if os.path.isfile(win_default) else None)
+    if cmd:
+        pytesseract.pytesseract.tesseract_cmd = cmd
     keywords = ['nm/pix', 'nmlpix', 'nm/plx', 'nm/101x', 'um/pix', 'umlpix', 'um/plx',
                 'um/101x', 'pm/pix', 'pmlpix', 'pm/plx', 'pm/101x', 'nm', 'um', 'pm']
 
@@ -150,7 +155,7 @@ def extract_scale_bar(image_path):
 
 def load_dm(fd, n=None, to_scale=True):
     """Load DM3/DM4 images; returns (imgs, pixsizes [nm/px], filenames)."""
-    import dm_lib as dm
+    from .. import dm_lib as dm
     print('Loading DM3/DM4 files:')
     fns = sorted(fn for fn in os.listdir(fd) if os.path.splitext(fn)[1].lower() in DM_EXT)
     selected = fns if n is None else [fns[i] for i in np.atleast_1d(n)]

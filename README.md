@@ -14,11 +14,24 @@ A python codebase to analyze TEM images of soot, which includes new methods asso
 
 ---
 
+### Installation
+
+```shell
+conda env create -f environment.yml    # creates the 'atems' env and runs `pip install -e .`
+# or, in an existing environment:
+pip install -e .
+```
+
+Model files (ONNX/PyTorch) are not included. They are read from `models/` in this
+folder, or from the folder given by the `ATEMS_MODEL_DIR` environment variable.
+
+Run the tests with `pytest` (or `pytest -m "not slow"` for the quick subset).
+
 ### Quick start
 
 ```python
 import matplotlib.pyplot as plt
-import tools, agg, pp
+from atems import tools, agg, pp
 
 imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
 imgs_binary, _, _ = agg.seg_kmeans(imgs, pixsizes, v='v6.1')

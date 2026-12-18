@@ -12,10 +12,8 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from tools import tqdm2 as tqdm
-
-BASE_DIR = Path(__file__).resolve().parent.parent
-MODEL_DIR = os.getenv("MODEL_DIR", BASE_DIR / "models")
+from ..tools import tqdm2 as tqdm
+from ..paths import model_path
 
 class Detector:
     def __init__(
@@ -27,15 +25,15 @@ class Detector:
     ):
         # Load the YOLO ONNX model.
         model_files = {
-            "aggregate": "YOLO-seg\\ONNX\\detectV7.onnx",
-            "pp": "YOLO-pp\\ONNX\\ppdetectV1.onnx",
+            "aggregate": ("YOLO-seg", "ONNX", "detectV7.onnx"),
+            "pp": ("YOLO-pp", "ONNX", "ppdetectV1.onnx"),
         }
         if model_group not in model_files:
             raise ValueError("model_group must be 'aggregate' or 'pp'.")
         self.model_group = model_group
         self.checkpoint_path = (
             Path(checkpoint_path) if checkpoint_path is not None
-            else MODEL_DIR / model_files[model_group]
+            else model_path(*model_files[model_group])
         )
 
         if not 0 <= confidence <= 1 or not 0 <= iou_threshold <= 1:

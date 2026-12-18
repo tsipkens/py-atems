@@ -18,8 +18,9 @@ try:
 except ImportError:
     from skimage.morphology import rectangle  # older versions
 
-import tools
-from tools.progress import tqdm2 as tqdm
+from .. import tools
+from ..utils import as_list, per_image
+from ..tools.progress import tqdm2 as tqdm
 
 # sklearn's KMeans warns (via threadpoolctl) when Intel and LLVM OpenMP are both
 # loaded, e.g. MKL numpy/torch + sklearn. The conflict it describes is a Linux
@@ -59,8 +60,8 @@ def _map(fn, items, n_jobs=None, desc=None):
 
 def _listify(imgs, pixsizes):
     """Image(s) and pixel size(s) -> two equal-length lists."""
-    imgs = tools.plot._as_list(imgs)
-    pixsizes = tools.plot._per_image(pixsizes, len(imgs), 'pixsizes')
+    imgs = as_list(imgs)
+    pixsizes = per_image(pixsizes, len(imgs), 'pixsizes')
     return imgs, pixsizes
 
 
@@ -311,7 +312,7 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
     detections before imgs_labeled. imgs_labeled can be passed to
     agg.Aggs(..., imgs_labeled=...) to keep touching instances separate.
     """
-    import det
+    from .. import det
     if not isinstance(imgs, (list, tuple)):
         raise TypeError('imgs must be a list of images, e.g. [image].')
     if imgs_detect is None:
@@ -333,7 +334,7 @@ def seg_carboseg(imgs, pixsizes=None, opts=None):
     from . import carboseg
     imgs = list(imgs)
     sz = np.shape(imgs[0])
-    pixsizes = tools.plot._per_image(pixsizes, len(imgs), 'pixsizes')
+    pixsizes = per_image(pixsizes, len(imgs), 'pixsizes')
     imgs = [np.array(Image.fromarray(im.T).resize((2240, 1952))) for im in imgs]
 
     imgs_binary = carboseg.Classifier().run(imgs)

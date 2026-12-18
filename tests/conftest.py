@@ -17,10 +17,6 @@ import matplotlib  # noqa: E402
 matplotlib.use('Agg')
 
 
-def pytest_configure(config):
-    config.addinivalue_line('markers', 'slow: long-running test (deselect with -m "not slow")')
-
-
 def _load_npz(name):
     with np.load(os.path.join(REF, name)) as d:
         return [d[f'arr_{i}'] for i in range(len(d.files))]
@@ -55,5 +51,5 @@ def ref_otsu():
 @pytest.fixture(scope='session')
 def sample():
     """(imgs, pixsizes, fnames) loaded from images/."""
-    import tools
+    from atems import tools
     return tools.load_imgs(os.path.join(ROOT, 'images'), detect=True)

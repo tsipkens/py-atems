@@ -9,9 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import tools
-import agg
-import pp
+from atems import tools, agg, pp
 
 RTOL = 1e-7
 

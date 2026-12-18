@@ -20,7 +20,7 @@ from scipy.ndimage import gaussian_filter, laplace
 from scipy.optimize import minimize
 
 import random
-import tools
+from atems import tools
 
 
 # ------------------- COVER AGGREGATE IN CIRCLES -------------------

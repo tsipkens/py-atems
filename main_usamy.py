@@ -2,10 +2,8 @@
 
 import matplotlib.pyplot as plt
 
-import agg
-import config_usamy as config
-import pp
-import tools
+from atems import agg, pp, tools
+from atems import config_usamy as config
 
 
 # Change this path to select the images for this workflow.

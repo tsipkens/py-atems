@@ -18,11 +18,10 @@ from skimage.filters import median
 from skimage.feature import canny
 from skimage.transform import hough_circle, hough_circle_peaks
 
-import tools
-import agg
-from tools.progress import tqdm2 as tqdm
-
-CONFIG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config')
+from .. import tools
+from .. import agg
+from ..tools.progress import tqdm2 as tqdm
+from ..paths import CONFIG_DIR
 
 
 def _filter_pp_to_aggregates(detections, aggregate_masks):
@@ -72,7 +71,7 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
     """
     if imgs_detect_pp is None:
         print(f"uSAMY-pp: loaded {len(imgs)} images. Detecting primary particles...", flush=True)
-        import det
+        from .. import det
         imgs_detect_pp = det.detect_usamy_pp(imgs, **(yolo_opts or {}))
     if aggregate_masks is not None:
         imgs_detect_pp = _filter_pp_to_aggregates(imgs_detect_pp, aggregate_masks)

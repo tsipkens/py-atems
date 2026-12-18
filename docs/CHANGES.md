@@ -6,6 +6,11 @@ bug fixes, and every place where **computed values differ from earlier versions*
 
 Legacy function names still work. They are thin wrappers around the new functions.
 
+> **Later:** the code is now the installable package `atems`
+> (`from atems import tools, agg, pp`), segmentation returns a `SegResult`, and the
+> `pp` methods return a new `Aggs`. See [section 9](#9-package-atems-return-types-and-legacy-module).
+> Examples in sections 1–8 use the older top-level imports, which still work from the repo root.
+
 ---
 
 ## 1. Quick start
@@ -345,3 +350,40 @@ serially).
   reviewing.
 - The skimage entropy filter (about 2.5 s per image) remains the main cost in `seg_kmeans`.
   It is now hidden by threading across images.
+
+---
+
+## 9. Package (`atems`), return types and legacy module
+
+### 9.1 Regression tests
+`tests/` holds a pytest suite (`pytest`, or `pytest -m "not slow"` for the ~1 min subset)
+that compares loading, k-means/Otsu masks, the `Aggs` table, PCM (v1.s, v1.g) and EDM-SBS
+with reference data in `tests/reference/`. The reference data were generated with
+`tests/make_reference.py` from the code at commit `1ab3099`, before the changes below, so
+the changes below are checked to leave computed values unchanged.
+
+### 9.2 Installable package
+| Before | After |
+|---|---|
+| `tools/`, `agg/`, `pp/`, `det/`, `dm_lib/` at the repo root | `src/atems/tools`, `src/atems/agg`, ... |
+| `config/*.json`, `config/usamy.yaml`, `config_usamy.py` | `src/atems/config/`, `atems.config_usamy` |
+| `import tools, agg, pp` (works only from the repo root) | `from atems import tools, agg, pp` (anywhere, after `pip install -e .`) |
+| `tools.plot._as_list`, `tools.plot._per_image` used by `agg` | `atems.utils.as_list`, `atems.utils.per_image` (old names kept) |
+
+- `pyproject.toml` added; `environment.yml` now installs the package (`pip install --no-deps -e .`).
+- **Old imports still work from the repo root** (`import tools`, `import pp.pp as pp`,
+  `import config_usamy as config`, ...). The root files `tools.py`, `agg.py`, `pp.py`,
+  `det.py`, `dm_lib.py` and `config_usamy.py` are shims that alias the `atems` modules
+  (one module object, so `isinstance(x, agg.Aggs)` works with either import) and print a
+  `FutureWarning`. They work without installing the package.
+- **Model files**: `atems.paths.MODEL_DIR` is `ATEMS_MODEL_DIR` (or the previous
+  `MODEL_DIR`) if set, else `models/` at the repo root. Bug fixes:
+  - setting `MODEL_DIR` previously raised a `TypeError` (string `/` path);
+  - the MicroSAM-seg and YOLO paths used Windows-only `\\` separators;
+  - carboseg looked for the ONNX file in `agg/models/` instead of `models/`.
+    `agg.carboseg.Classifier` now accepts `checkpoint_path` and raises a clear error if
+    the file is missing.
+- **Tesseract**: the executable is taken from `TESSERACT_CMD`, else the default Windows
+  install path if it exists, else `tesseract` on the PATH (previously always the Windows path).
+- **Progress bars** fall back to `#` when the output stream cannot encode `█`. Previously
+  they raised `UnicodeEncodeError` when output was redirected on Windows.

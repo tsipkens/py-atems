@@ -32,6 +32,7 @@ from matplotlib.patches import Circle
 from matplotlib.path import Path
 from scipy import ndimage
 
+from ..utils import as_list, per_image
 from .image import nice_length, scale_label
 
 # ---------------------------------------------------------------------------
@@ -672,27 +673,8 @@ class Browser:
 # ---------------------------------------------------------------------------
 # High-level entry point
 # ---------------------------------------------------------------------------
-def _as_list(x):
-    """Image collection -> list. A 2D array or HxWx3/4 array is one image."""
-    if x is None:
-        return None
-    if isinstance(x, np.ndarray):
-        if x.ndim == 2 or (x.ndim == 3 and x.shape[-1] in (3, 4)):
-            return [x]
-        return list(x)
-    if isinstance(x, (list, tuple)):
-        return list(x)
-    return [x]
-
-
-def _per_image(x, n, name):
-    """Broadcast a scalar or check a per-image list."""
-    if x is None or np.isscalar(x):
-        return [x] * n
-    x = list(x)
-    if len(x) != n:
-        raise ValueError(f'{name} has {len(x)} entries but there are {n} images.')
-    return x
+_as_list = as_list        # previous private names (shared helpers now in atems.utils)
+_per_image = per_image
 
 
 def resolve_idx(idx, n):

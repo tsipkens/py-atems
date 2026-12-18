@@ -34,8 +34,9 @@ import numpy as np
 import pandas as pd
 import cv2
 
-import tools
-from tools.progress import tqdm2 as tqdm
+from .. import tools
+from ..utils import as_list, per_image
+from ..tools.progress import tqdm2 as tqdm
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
 
 # Columns in display order (others, e.g. dp_pcm, are appended).
@@ -137,11 +138,11 @@ class Aggs:
         src = imgs_labeled if imgs_labeled is not None else imgs_binary
         if src is None:
             raise ValueError('Give imgs_binary or imgs_labeled.')
-        src = tools.plot._as_list(src)
+        src = as_list(src)
         n = len(src)
 
-        self.imgs = tools.plot._as_list(imgs)
-        self.pixsizes = np.asarray(tools.plot._per_image(pixsizes, n, 'pixsizes'), dtype=float)
+        self.imgs = as_list(imgs)
+        self.pixsizes = np.asarray(per_image(pixsizes, n, 'pixsizes'), dtype=float)
         self.fnames = list(fnames) if fnames is not None else [None] * n
         self.labels = []
 

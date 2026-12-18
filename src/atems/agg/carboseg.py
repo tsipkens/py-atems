@@ -10,7 +10,8 @@ import onnxruntime as ort
 
 from PIL import Image
 
-from tools import tqdm2 as tqdm
+from ..tools import tqdm2 as tqdm
+from ..paths import model_path
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,9 +19,14 @@ from concurrent.futures import ThreadPoolExecutor
 class Classifier:
     """
     A class used to implement the neural network associated with carboseg.
+    The ONNX file is read from MODEL_DIR (see atems.paths).
     """
-    def __init__(self):
-        self.checkpoint_path = Path(__file__).parent / "models\\FPN-resnet50-imagenet.onnx"
+    def __init__(self, checkpoint_path=None):
+        # CHANGED: previously agg/models/ (wrong folder, Windows-only separator).
+        self.checkpoint_path = (Path(checkpoint_path) if checkpoint_path is not None
+                                else model_path('FPN-resnet50-imagenet.onnx'))
+        if not self.checkpoint_path.is_file():
+            raise FileNotFoundError(f'carboseg ONNX model not found: {self.checkpoint_path}')
 
         self.onnx_session = ort.InferenceSession(str(self.checkpoint_path))
         self.input_name = self.onnx_session.get_inputs()[0].name

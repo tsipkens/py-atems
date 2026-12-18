@@ -1,27 +1,11 @@
-"""Load the usamy settings from config/usamy.yaml.
+"""Deprecated alias of atems.config_usamy for old scripts; use `from atems import config_usamy`."""
+import os as _os
+import sys as _sys
 
-Edit config/usamy.yaml, not this file. Each top-level YAML key is exposed in
-upper case, so existing scripts keep working:
+try:
+    import atems._compat as _compat
+except ImportError:  # atems not installed: use the source tree next to this file
+    _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'src'))
+    import atems._compat as _compat
 
-    import config_usamy as config
-    agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO,
-                  device=config.DEVICE, **config.YGMAP)
-
-Set the environment variable ATEMS_USAMY_CONFIG to load a different file,
-or call load(path) to get the settings as a dict.
-"""
-import os
-from pathlib import Path
-
-from tools import load_config
-
-DEFAULT_PATH = Path(__file__).resolve().parent / 'config' / 'usamy.yaml'
-
-
-def load(path=None):
-    """Return the usamy settings as a dict with upper-case keys."""
-    path = path or os.getenv('ATEMS_USAMY_CONFIG') or DEFAULT_PATH
-    return {key.upper(): value for key, value in (load_config(path) or {}).items()}
-
-
-globals().update(load())
+_compat.install(__name__)

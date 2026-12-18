@@ -9,7 +9,8 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from tools import tqdm2 as tqdm
+from ..tools import tqdm2 as tqdm
+from ..paths import model_path
 
 import cv2
 import numpy as np
@@ -17,10 +18,8 @@ import numpy as np
 import warnings
 
 __all__ = ["MicroSAM", "StandaloneMicroSAM", "segment_standalone", "segment_usamy"]
-BASE_DIR = Path(__file__).resolve().parent.parent
-MODEL_DIR = os.getenv("MODEL_DIR", BASE_DIR / "models")
-DEFAULT_CHECKPOINT = MODEL_DIR / "MicroSAM-seg\\PyTorch" / "MSAM_512_V2.safe.pt"
-STANDALONE_CHECKPOINT = MODEL_DIR / "MicroSAM-seg\\PyTorch" / "microsam_standalone.pt"  # NOTE: currently not included
+DEFAULT_CHECKPOINT = model_path("MicroSAM-seg", "PyTorch", "MSAM_512_V2.safe.pt")
+STANDALONE_CHECKPOINT = model_path("MicroSAM-seg", "PyTorch", "microsam_standalone.pt")  # NOTE: currently not included
 
 @dataclass(frozen=True)
 class GuidedOptions:
@@ -103,7 +102,7 @@ def _images(imgs, pixsizes):
     return imgs
 
 
-from tools.image import to_rgb as _rgb  # shared implementation (was duplicated here)
+from ..tools.image import to_rgb as _rgb  # shared implementation (was duplicated here)
 
 
 class MicroSAM:

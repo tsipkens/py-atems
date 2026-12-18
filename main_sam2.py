@@ -1,9 +1,7 @@
 
 import matplotlib.pyplot as plt
 
-# Import custom modules
-import tools
-import agg
+from atems import tools, agg
 
 
 # Load images from a folder of DM3/DM4 files
