@@ -1,4 +1,4 @@
-# Model and display settings for the microSAM/YGMAP (usamy) workflows.
+# Model and display settings for the microSAM (usamy) workflows.
 # AUTHOR: Ethan Xiong
 #
 # Loaded by config_usamy.py (import config_usamy as config), which exposes
@@ -7,7 +7,7 @@
 # Usage:
 #   1. Set the image folder in the main_*.py script you plan to run.
 #   2. Adjust only the settings for that script here, then run it.
-#      - main_usamy.py: yolo, ygmap, pp_yolo and ygmap_pp
+#      - main_usamy.py: yolo, usamy, pp_yolo and usamy_pp
 #
 # For a checkpoint setting, null uses the default path noted below. Set a path
 # to use another compatible model; the model file must exist. The segmentation
@@ -18,17 +18,17 @@
 device: null          # null selects CUDA when available; or "cuda" / "cpu"
 show_results: true
 
-# YGMAP-seg aggregate detector (det.detect_yolo). ONNX input size is fixed
+# usamy aggregate detector (det.detect_yolo). ONNX input size is fixed
 # at export.
 yolo:
   confidence: 0.10
   iou_threshold: 0.70
   checkpoint_path: null   # null uses det/Config/detectV5.onnx
 
-# YGMAP-seg MicroSAM (agg.seg_usamy). null uses MSAM_512_V2.weights.pt.
+# usamy aggregate MicroSAM (agg.seg_usamy). null uses MSAM_512_V2.weights.pt.
 # A checkpoint must be weights-only; convert a training checkpoint once with
 # atems.agg.microsam.convert_checkpoint(path).
-ygmap:
+usamy:
   checkpoint: null
   opts:
     window_size: 2048
@@ -62,7 +62,7 @@ pp_yolo:
   checkpoint_path: null   # null uses det/Config/ppdetectV1.onnx
 
 # Primary-particle MicroSAM (pp.seg_usamy), a separate fine-tuned checkpoint.
-ygmap_pp:
+usamy_pp:
   checkpoint: null        # null uses MSAM_PP_V1.weights.pt
   opts:
     window_size: 128

@@ -5,7 +5,7 @@ this file. Each top-level YAML key is exposed in upper case:
 
     from atems import config_usamy as config
     agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO,
-                  device=config.DEVICE, **config.YGMAP)
+                  device=config.DEVICE, **config.USAMY)
 
 Call load(path) to get the settings as a dict.
 """

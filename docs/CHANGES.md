@@ -53,7 +53,7 @@ plt.show()
 | `agg/Aggs.py` + `analyze_binary` in `agg/agg.py` | `agg/aggs.py` | One `Aggs` class; `analyze_binary` now returns it. |
 | duplicated helpers | `agg/metrics.py` | `box_counting`, `gyration`, `get_perimeter2`, `measure_labels`. |
 | `pp/__init__.py` (empty) | exports `pcm`, `edm_sbs`, `hough_simple`, `hough_kook2`, `seg_usamy` | Both `import pp` and `import pp.pp as pp` work. |
-| settings in `config_usamy.py` | `config/usamy.yaml` | `config_usamy.py` is now a small loader exposing the same upper-case names (`config.YGMAP`, …), so scripts are unchanged. Set `ATEMS_USAMY_CONFIG` to use another file. |
+| settings in `config_usamy.py` | `config/usamy.yaml` | `config_usamy.py` is now a small loader exposing the same upper-case names (`config.YOLO`, …), so scripts are unchanged. (The old name YGMAP was later replaced by usamy: the `ygmap`/`ygmap_pp` keys are now `usamy`/`usamy_pp`, i.e. `config.USAMY`/`config.USAMY_PP`.) Set `ATEMS_USAMY_CONFIG` to use another file. |
 
 The class is now `agg.Aggs`. It used to be `agg.Aggs.Aggs`.
 

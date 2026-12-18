@@ -1,4 +1,4 @@
-"""YGMAP-pp: separate primary-particle masks and area-equivalent diameters.
+"""usamy-pp: separate primary-particle masks and area-equivalent diameters.
 
   AUTHOR: Ethan Xiong
 """
@@ -98,7 +98,7 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
             raise ValueError('Pixel sizes must be positive nm/pixel or None/NaN.')
         boxes, scores, classes, names = _detections(detection, shape)
         print(
-            f"YGMAP-pp image {image_index}/{len(imgs)}: "
+            f"usamy-pp image {image_index}/{len(imgs)}: "
             f"segmenting {len(boxes)} YOLO candidates...",
             flush=True,
         )

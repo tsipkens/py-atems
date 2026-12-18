@@ -1,4 +1,4 @@
-"""Run aggregate and primary-particle YGMAP together."""
+"""Run aggregate and primary-particle usamy together."""
 
 import matplotlib.pyplot as plt
 
@@ -13,14 +13,14 @@ imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
 
 # Aggregates: SegResult with .binary, .labeled (instances) and .detections (YOLO).
 seg = agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO, device=config.DEVICE,
-                    **config.YGMAP)
+                    **config.USAMY)
 
 aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # uses seg.labeled
 aggs.show()
 
 # Primary particles inside the aggregates; records in seg_pp.extra['particles'].
 seg_pp = pp.seg_usamy(imgs, pixsizes, aggregate_masks=seg, yolo_opts=config.PP_YOLO,
-                      device=config.DEVICE, return_particles=True, **config.YGMAP_PP)
+                      device=config.DEVICE, return_particles=True, **config.USAMY_PP)
 
 if config.SHOW_RESULTS:
     tools.show(imgs, seg.binary, instances=seg_pp.extra['particles'], pixsizes=pixsizes, fill=0)
