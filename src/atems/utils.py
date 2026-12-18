@@ -4,9 +4,14 @@ import numpy as np
 
 
 def as_list(x):
-    """Image collection -> list. A 2D array or HxWx3/4 array is one image."""
+    """
+    Image collection -> list. A 2D array or HxWx3/4 array is one image.
+    A SegResult gives its binary masks.
+    """
     if x is None:
         return None
+    if type(x).__name__ == 'SegResult':
+        return list(x.binary)
     if isinstance(x, np.ndarray):
         if x.ndim == 2 or (x.ndim == 3 and x.shape[-1] in (3, 4)):
             return [x]

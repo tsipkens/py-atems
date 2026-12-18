@@ -11,13 +11,17 @@ from atems import config_usamy as config
 # imgs, pixsizes, fns = tools.load_microscopy_images(IMAGE_FOLDER)
 imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
 
-imgs_binary, imgs_detect, imgs_labeled = agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO, device=config.DEVICE, return_detections=True, **config.YGMAP,)
+# Aggregates: SegResult with .binary, .labeled (instances) and .detections (YOLO).
+seg = agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO, device=config.DEVICE,
+                    **config.YGMAP)
 
-aggs = agg.Aggs(imgs_binary, pixsizes, imgs, fns, imgs_labeled=imgs_labeled)
+aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # uses seg.labeled
 aggs.show()
 
-imgs_binary_pp, particles, imgs_detect_pp = pp.seg_usamy(imgs, pixsizes, aggregate_masks=imgs_binary, yolo_opts=config.PP_YOLO, device=config.DEVICE, return_particles=True, return_detections=True, **config.YGMAP_PP,)
+# Primary particles inside the aggregates; records in seg_pp.extra['particles'].
+seg_pp = pp.seg_usamy(imgs, pixsizes, aggregate_masks=seg, yolo_opts=config.PP_YOLO,
+                      device=config.DEVICE, return_particles=True, **config.YGMAP_PP)
 
 if config.SHOW_RESULTS:
-    tools.show(imgs, imgs_binary, instances=particles, pixsizes=pixsizes, fill=0)
+    tools.show(imgs, seg.binary, instances=seg_pp.extra['particles'], pixsizes=pixsizes, fill=0)
 plt.show()

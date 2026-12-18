@@ -5,6 +5,7 @@ import os
 import pickle
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import cv2
@@ -16,6 +17,13 @@ from .image import overlay_scale, draw_yolo_detections
 
 RASTER_EXT = ('.tif', '.tiff', '.jpg', '.jpeg', '.png')
 DM_EXT = ('.dm3', '.dm4')
+
+
+class ImageSet(NamedTuple):
+    """Return type of the image loaders; unpacks as imgs, pixsizes, fnames = ..."""
+    imgs: list          # 2D uint8 images
+    pixsizes: np.ndarray  # nm/pixel (NaN if unknown)
+    fnames: list        # file paths
 
 
 def load_config(fn):
@@ -40,12 +48,15 @@ def load_imgs(fd=None, n=None, detect=False):
     load_imgs('images')    every .tif/.jpg/.png in the folder.
     load_imgs(fd, n)       only images with indices n.
     detect=True            also crop the footer and find the pixel size
-                           (pixsizes.csv in the folder if present, else OCR);
-                           returns (imgs, pixsizes, filenames).
+                           (pixsizes.csv in the folder if present, else OCR).
+
+    Returns an ImageSet (imgs, pixsizes, fnames); with detect=False the
+    images are uncropped and pixsizes are NaN.
 
     CHANGED: files are read in parallel threads and sorted by name, so the
     order no longer depends on the OS directory listing. If pixsizes.csv has
-    a 'filenames' column, pixel sizes are matched by file name.
+    a 'filenames' column, pixel sizes are matched by file name. Always
+    returns an ImageSet (previously a bare list when detect=False).
     """
     print('Loading images:')
 
@@ -70,7 +81,7 @@ def load_imgs(fd=None, n=None, detect=False):
     print('Images loaded.\n')
 
     if not detect:
-        return raw
+        return ImageSet(raw, np.full(len(raw), np.nan), fns)
 
     Imgs = [{'fname': f, 'raw': r} for f, r in zip(fns, raw)]
     if fd is not None and os.path.exists(os.path.join(fd, 'pixsizes.csv')):
@@ -86,7 +97,8 @@ def load_imgs(fd=None, n=None, detect=False):
                 img['cropped'], img['pixsize'] = img['raw'], np.nan
 
     print('Image import complete.\n')
-    return [i['cropped'] for i in Imgs], [i.get('pixsize', np.nan) for i in Imgs], fns
+    return ImageSet([i['cropped'] for i in Imgs],
+                    np.array([i.get('pixsize', np.nan) for i in Imgs], dtype=float), fns)
 
 
 def detect_footer_scale(Imgs):
@@ -154,7 +166,10 @@ def extract_scale_bar(image_path):
 
 
 def load_dm(fd, n=None, to_scale=True):
-    """Load DM3/DM4 images; returns (imgs, pixsizes [nm/px], filenames)."""
+    """
+    Load DM3/DM4 images; returns an ImageSet (imgs, pixsizes [nm/px],
+    fnames). Note: fnames are file names relative to fd (load_imgs gives paths).
+    """
     from .. import dm_lib as dm
     print('Loading DM3/DM4 files:')
     fns = sorted(fn for fn in os.listdir(fd) if os.path.splitext(fn)[1].lower() in DM_EXT)
@@ -181,7 +196,7 @@ def load_dm(fd, n=None, to_scale=True):
             img = 255 * img / img.max()
         imgs.append(img.astype(np.uint8))
     print('\n')
-    return imgs, pixsizes, selected
+    return ImageSet(imgs, pixsizes, selected)
 
 
 def load_dm3(fd, n=None, to_scale=True):
@@ -204,7 +219,7 @@ def load_microscopy_images(fd):
         imgs += i; pixsizes += list(p); filenames += [str(folder / name) for name in f]
     if not imgs:
         raise ValueError(f'No supported images found in {folder}')
-    return imgs, pixsizes, filenames
+    return ImageSet(imgs, np.asarray(pixsizes, dtype=float), filenames)
 
 
 def read_images(fd):

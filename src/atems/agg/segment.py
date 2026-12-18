@@ -1,6 +1,11 @@
 """
 Aggregate segmentation methods. Each seg_* function takes a list of images
-(and pixel sizes) and returns one binary mask per image.
+(and pixel sizes) and returns a SegResult (see agg.result): .binary is one
+mask per image; .labeled, .detections and .extra hold method-specific
+outputs.
+
+CHANGED: previously each method returned a different tuple/list (old
+signatures: atems.legacy).
 """
 
 import os
@@ -21,6 +26,7 @@ except ImportError:
 from .. import tools
 from ..utils import as_list, per_image
 from ..tools.progress import tqdm2 as tqdm
+from .result import SegResult
 
 # sklearn's KMeans warns (via threadpoolctl) when Intel and LLVM OpenMP are both
 # loaded, e.g. MKL numpy/torch + sklearn. The conflict it describes is a Linux
@@ -228,7 +234,9 @@ def seg_kmeans(imgs: list, pixsizes: list, v: str = 'default', keep_features=Fal
     adjusted-threshold layer for clumpy aggregates; 6.2: s-curve fit for the
     adjusted threshold (not preferred).
 
-    Returns (imgs_binary, imgs_kmeans, feature_set).
+    Returns a SegResult: .binary (final masks), .extra['kmeans'] (raw
+    k-means masks before the rolling-ball transform) and, if keep_features,
+    .extra['features'] (float32 H x W x 3 feature layers per image).
     n_jobs: images processed in parallel threads (None = up to 4, 1 = serial).
 
     CHANGED:
@@ -241,8 +249,8 @@ def seg_kmeans(imgs: list, pixsizes: list, v: str = 'default', keep_features=Fal
       * speed: threshold counting and the seeded-region loop are vectorised
         (identical results); background fit is linear (see bg_subtract);
         images are processed in parallel threads.
-      * memory: feature_set is only returned if keep_features=True (each
-        entry is a float32 H x W x 3 array); otherwise it is a list of None.
+      * memory: features are only kept if keep_features=True.
+      * returns a SegResult instead of (imgs_binary, imgs_kmeans, feature_set).
     """
     opts = tools.load_config(os.path.join(CONFIG_DIR, f'km.{v}.yaml'))
     imgs, pixsizes = _listify(imgs, pixsizes)
@@ -250,20 +258,22 @@ def seg_kmeans(imgs: list, pixsizes: list, v: str = 'default', keep_features=Fal
                                      n_sample),
                range(len(imgs)), n_jobs, f'Performing k-means segmentation (v={v}).')
     tools.textdone()
-    return [o[0] for o in out], [o[1] for o in out], [o[2] for o in out]
+    extra = {'kmeans': [o[1] for o in out]}
+    if keep_features:
+        extra['features'] = [o[2] for o in out]
+    return SegResult([o[0] for o in out], extra=extra, method=f'kmeans.{v}')
 
 
 def seg_otsu(imgs, pixsizes=None, *args, n_jobs=None):
     """
-    Otsu thresholding + rolling_ball_double. Returns a list of masks
-    (a single mask if a single image is given).
+    Otsu thresholding + rolling_ball_double. Returns a SegResult.
     CHANGED: pixsizes may now be a numpy array (previously only list/scalar);
     images are processed in parallel threads (n_jobs); much faster
-    morphology (identical results).
+    morphology (identical results). Always returns a SegResult, also for a
+    single image (previously a bare mask).
     """
     if pixsizes is None:
         raise ValueError('pixsizes is required.')
-    single = isinstance(imgs, np.ndarray) and imgs.ndim == 2
     imgs, pixsizes = _listify(imgs, pixsizes)
 
     def one(k):
@@ -273,7 +283,7 @@ def seg_otsu(imgs, pixsizes=None, *args, n_jobs=None):
 
     img_binary = _map(one, range(len(imgs)), n_jobs, 'Performing Otsu segmentation:')
     tools.textdone()
-    return img_binary[0] if single or len(img_binary) == 1 else img_binary
+    return SegResult(img_binary, method='otsu')
 
 
 def seg_sam2(imgs, pixsizes=None, *args):
@@ -293,36 +303,56 @@ def seg_sam2(imgs, pixsizes=None, *args):
     stdout, _ = process.communicate(input=buffer.getvalue())
     imgs_binary = pickle.loads(stdout)
     tools.textdone()
-    return imgs_binary
+    return SegResult(list(imgs_binary), method='sam2')
 
 
-def seg_microsam(imgs, pixsizes=None, **kwargs):
-    """Standalone aggregate MicroSAM segmentation (see agg.microsam)."""
+def seg_microsam(imgs, pixsizes=None, *, return_instances=False, **kwargs):
+    """
+    Standalone aggregate MicroSAM segmentation (see agg.microsam).
+    Returns a SegResult with .labeled (MicroSAM instance labels) and, with
+    return_instances=True, .extra['records'].
+    """
     from . import microsam
-    return microsam.segment_standalone(imgs, pixsizes, **kwargs)
+    imgs = as_list(imgs)
+    out = microsam.segment_standalone(imgs, pixsizes, return_instances=True, **kwargs)
+    binary, records = out
+    labeled = []
+    for b, recs in zip(binary, records):
+        lab = np.zeros(np.shape(b), np.int32)
+        for k, r in enumerate(recs, start=1):
+            lab[r['mask']] = k
+        labeled.append(lab)
+    extra = {'records': records} if return_instances else {}
+    return SegResult(binary, labeled=labeled, extra=extra, method='microsam')
 
 
 def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
-              yolo_opts=None, return_detections=False, **kwargs):
+              yolo_opts=None, return_instances=False, **kwargs):
     """
     Detect aggregates with YOLO (det) and segment them with guided MicroSAM.
 
-    Returns (imgs_binary, imgs_labeled); with return_instances=True,
-    (imgs_binary, records, imgs_labeled). return_detections=True inserts the
-    detections before imgs_labeled. imgs_labeled can be passed to
-    agg.Aggs(..., imgs_labeled=...) to keep touching instances separate.
+    imgs_detect : YOLO detections to reuse (default: run det.detect_usamy_seg
+                  with yolo_opts).
+    Returns a SegResult with .binary, .labeled (one label per accepted
+    instance; agg.Aggs uses it to keep touching instances separate),
+    .detections and, with return_instances=True, .extra['records'].
+
+    CHANGED: previously returned a tuple whose length and order depended on
+    return_instances/return_detections (that flag is no longer needed).
     """
     from .. import det
     if not isinstance(imgs, (list, tuple)):
         raise TypeError('imgs must be a list of images, e.g. [image].')
+    kwargs.pop('return_detections', None)  # detections are always returned now
     if imgs_detect is None:
         imgs_detect = det.detect_usamy_seg(imgs, **(yolo_opts or {}))
 
     from . import microsam
-    result = microsam.segment_usamy(imgs, imgs_detect, pixsizes, **kwargs)
-    if not return_detections:
-        return result
-    return (*result[:-1], imgs_detect, result[-1])
+    result = microsam.segment_usamy(imgs, imgs_detect, pixsizes,
+                                    return_instances=return_instances, **kwargs)
+    extra = {'records': result[1]} if return_instances else {}
+    return SegResult(result[0], labeled=result[-1], detections=imgs_detect, extra=extra,
+                     method='usamy')
 
 
 def seg_carboseg(imgs, pixsizes=None, opts=None):
@@ -342,7 +372,7 @@ def seg_carboseg(imgs, pixsizes=None, opts=None):
         imgs_binary[ii] = np.array(Image.fromarray(imgs_binary[ii]).resize(sz))
         if pixsizes[ii] is not None:
             imgs_binary[ii] = rolling_ball(imgs_binary[ii], pixsizes[ii], 0.8, 20).T
-    return imgs_binary
+    return SegResult(list(imgs_binary), method='carboseg')
 
 
 seg_cnn = seg_carboseg  # legacy name
@@ -370,5 +400,5 @@ def seg_circles(imgs, pixsizes=None, maxRadius=200):
                     mask_all |= mask
         imgs_binary.append(mask_all)
     tools.textdone()
-    return imgs_binary
+    return SegResult(imgs_binary, method='circles')
 

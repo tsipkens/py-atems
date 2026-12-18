@@ -13,7 +13,8 @@ Data model
 A mask is recovered exactly as labels[img_id] == label (within the bounding
 box), so no per-aggregate masks are stored and touching instances stay
 separate. Filtering (aggs[aggs.da > 50], aggs.query(...), aggs.sort(...))
-returns a new Aggs that shares the image data.
+returns a new Aggs that shares the image data. pp methods (pp.pcm, ...)
+return a new Aggs with added columns; aggs.meta holds non-tabular results.
 
 Browsing
 --------
@@ -38,6 +39,7 @@ from .. import tools
 from ..utils import as_list, per_image
 from ..tools.progress import tqdm2 as tqdm
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
+from .result import SegResult
 
 # Columns in display order (others, e.g. dp_pcm, are appended).
 COLUMNS = ['id', 'img_id', 'label', 'fname', 'pixsize', 'num_pixels', 'area', 'da', 'Rg',
@@ -126,7 +128,8 @@ class Aggs:
         """
         Parameters
         ----------
-        imgs_binary  : binary mask or list of masks (one per image).
+        imgs_binary  : binary mask or list of masks (one per image), or a
+                       SegResult (its .labeled images are used if present).
         pixsizes     : nm/pixel, scalar or one per image.
         imgs         : source images (optional, used for display only).
         fnames       : file names per image (optional).
@@ -135,6 +138,11 @@ class Aggs:
         remove_edge_aggs, maxagg, min_size, max_coverage, max_edge_frac :
                        aggregate/image filters, see _label_image.
         """
+        if isinstance(imgs_binary, SegResult):
+            if imgs_labeled is None and imgs_binary.labeled is not None:
+                imgs_labeled = imgs_binary.labeled
+            imgs_binary = imgs_binary.binary
+        self.meta = {}  # results that are not per-aggregate (e.g. pp.edm_sbs curve)
         src = imgs_labeled if imgs_labeled is not None else imgs_binary
         if src is None:
             raise ValueError('Give imgs_binary or imgs_labeled.')
@@ -179,12 +187,26 @@ class Aggs:
     def _subset(self, df):
         new = copy.copy(self)  # shares imgs/labels lists
         new.df = df
+        new.meta = dict(self.meta)
         return new
+
+    def __setstate__(self, state):
+        state.setdefault('meta', {})  # Aggs pickled before meta existed
+        self.__dict__.update(state)
+
+    def copy(self):
+        """New Aggs with a copy of the table (image and label data are shared)."""
+        return self._subset(self.df.copy())
+
+    def assign(self, **columns):
+        """New Aggs with columns added or replaced (like DataFrame.assign)."""
+        return self._subset(self.df.assign(**columns))
 
     @classmethod
     def concat(cls, aggs_list):
         """Combine several Aggs (images are appended; ids are renumbered)."""
         new = copy.copy(aggs_list[0])
+        new.meta = {}
         new.imgs, new.labels, new.fnames, dfs = [], [], [], []
         pix = []
         for a in aggs_list:

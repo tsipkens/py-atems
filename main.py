@@ -7,11 +7,11 @@ from atems import tools, agg, pp
 imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
 
 # Run K-MEANS for all images
-imgs_binary, _, _ = agg.seg_kmeans(imgs, pixsizes, v='v6.1')
+seg = agg.seg_kmeans(imgs, pixsizes, v='v6.1')  # SegResult; masks in seg.binary
 
-aggs = agg.Aggs(imgs_binary, pixsizes, imgs, fns)  # formerly agg.analyze_binary(...)
+aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # formerly agg.analyze_binary(...)
 
-aggs = pp.pcm(aggs)
+aggs = pp.pcm(aggs)  # new Aggs with dp_pcm and dp columns
 print(aggs)
 
 aggs.show(scalebar=True)  # browse images (arrow keys / slider)

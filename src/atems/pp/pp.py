@@ -1,8 +1,10 @@
 """
 Primary particle sizing: PCM, EDM-SBS, Hough (Kook) and uSAMY-pp.
 
-All methods accept an agg.Aggs object (preferred) and, for backward
-compatibility, legacy Aggs DataFrames together with imgs_binary.
+The sizing methods take an agg.Aggs and return a *new* Aggs with the added
+columns; the input is not modified (CHANGED: previously the input was
+modified and returned). Legacy Aggs DataFrames (with imgs_binary) are
+still accepted.
 """
 
 import os
@@ -22,6 +24,8 @@ from .. import tools
 from .. import agg
 from ..tools.progress import tqdm2 as tqdm
 from ..paths import CONFIG_DIR
+from ..utils import as_list
+from ..agg.result import SegResult
 
 
 def _filter_pp_to_aggregates(detections, aggregate_masks):
@@ -59,34 +63,41 @@ def _filter_pp_to_aggregates(detections, aggregate_masks):
 def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
                  yolo_opts=None, checkpoint=None, device=None, opts=None,
                  segmenter=None, aggregate_masks=None,
-                 return_particles=False, return_detections=False):
+                 return_particles=False, return_detections=None):
     """YOLO-guided microSAM primary-particle segmentation.
 
     By default, detects PP with ``det.detect_usamy_pp``. Supply
-    ``imgs_detect_pp`` to reuse PP detections. Returns one union mask per image;
-    ``return_particles=True`` also returns individual particle records and
-    diameters. Supply ``aggregate_masks`` to segment only PP detections
-    centered inside the aggregate masks. ``return_detections=True`` appends
-    the detections actually passed to PP segmentation.
+    ``imgs_detect_pp`` to reuse PP detections. Supply ``aggregate_masks``
+    (masks, a SegResult or an Aggs) to segment only PP detections centered
+    inside the aggregates.
+
+    Returns a SegResult: .binary (union of particle masks per image),
+    .detections (the detections actually segmented) and, with
+    return_particles=True, .extra['particles'] (per-particle records with
+    diameters).
+
+    CHANGED: previously returned a tuple whose length depended on
+    return_particles/return_detections (return_detections is now ignored).
     """
     if imgs_detect_pp is None:
         print(f"uSAMY-pp: loaded {len(imgs)} images. Detecting primary particles...", flush=True)
         from .. import det
         imgs_detect_pp = det.detect_usamy_pp(imgs, **(yolo_opts or {}))
     if aggregate_masks is not None:
-        imgs_detect_pp = _filter_pp_to_aggregates(imgs_detect_pp, aggregate_masks)
+        if hasattr(aggregate_masks, 'imgs_binary'):  # agg.Aggs
+            aggregate_masks = aggregate_masks.imgs_binary
+        imgs_detect_pp = _filter_pp_to_aggregates(imgs_detect_pp, as_list(aggregate_masks))
     from . import usamy_pp
     result = usamy_pp.segment(
         imgs, imgs_detect_pp, pixsizes, opts=opts, checkpoint=checkpoint,
         device=device, segmenter=segmenter, return_particles=return_particles,
     )
     print("uSAMY-pp: segmentation complete.", flush=True)
-    if return_detections:
-        if return_particles:
-            imgs_binary, records = result
-            return imgs_binary, records, imgs_detect_pp
-        return result, imgs_detect_pp
-    return result
+    if return_particles:
+        binary, records = result
+        return SegResult(binary, detections=imgs_detect_pp, extra={'particles': records},
+                         method='usamy_pp')
+    return SegResult(result, detections=imgs_detect_pp, method='usamy_pp')
 
 
 def smooth(d, width):
@@ -150,7 +161,8 @@ def _load_pcm_opts(opts):
 def pcm(Aggs, imgs_binary=None, f_plot=False, f_backup=False, opts=None):
     """
     Pair correlation method (PCM) for primary particle size (Dastanpour et
-    al., 2016; modified by T. Sipkens). Adds 'dp_pcm' and 'dp' columns.
+    al., 2016; modified by T. Sipkens). Returns a new Aggs with 'dp_pcm'
+    and 'dp' columns.
 
     Parameters
     ----------
@@ -169,7 +181,9 @@ def pcm(Aggs, imgs_binary=None, f_plot=False, f_backup=False, opts=None):
         previously left the value unset).
       * iterates over Aggs.index, so filtered tables work.
       * no longer creates a 'data' folder; f_backup is ignored.
+      * returns a new Aggs; the input is not modified.
     """
+    Aggs = Aggs.copy()
     opts = _load_pcm_opts(opts)
     dp_pcm = np.full(len(Aggs), np.nan)
     if f_plot:
@@ -273,12 +287,15 @@ def pcm(Aggs, imgs_binary=None, f_plot=False, f_backup=False, opts=None):
 def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
     """
     Euclidean distance mapping - scale based analysis (Bescond et al., 2014).
-    Adds dp_edm, sg_edm and dp; the fit to the accumulated S curve is stored
-    in dp_edm_tot/sg_edm_tot of the first row.
 
-    Returns (Aggs, dp_bin, S, S_fit).
+    Returns a new Aggs with dp_edm, sg_edm and dp columns. The accumulated
+    S curve and its fit are in aggs.meta['edm_sbs'] (keys dp_bin, S, S_fit,
+    dp, sg).
 
     CHANGED:
+      * returns only the Aggs (previously (Aggs, dp_bin, S, S_fit)); the fit
+        to the accumulated curve is in meta instead of the dp_edm_tot/
+        sg_edm_tot columns of the first row. Input is not modified.
       * speed: distance maps are computed on each aggregate's cropped mask
         (identical values) and the opening curve is vectorised.
       * bug fix: dp_edm/sg_edm were stored as 1-tuples (trailing comma).
@@ -316,14 +333,15 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
     x1 = least_squares(lambda x: (sigmoid(x) - S) / 100, [25, 1.5]).x
     S_fit = sigmoid(x1)
 
+    Aggs = Aggs.copy()
     Aggs['dp_edm'], Aggs['sg_edm'], Aggs['dp'] = dp, sg, dp
-    Aggs['dp_edm_tot'], Aggs['sg_edm_tot'] = np.nan, np.nan
-    if n:
-        first = Aggs.index[0]
-        Aggs.loc[first, 'dp_edm_tot'] = x1[0]
-        Aggs.loc[first, 'sg_edm_tot'] = x1[1]
+    curve = dict(dp_bin=dp_bin, S=S, S_fit=S_fit, dp=x1[0], sg=x1[1])
+    if hasattr(Aggs, 'meta'):
+        Aggs.meta['edm_sbs'] = curve
+    else:  # legacy DataFrame
+        Aggs.attrs['edm_sbs'] = curve
     print('\n')
-    return Aggs, dp_bin, S, S_fit
+    return Aggs
 
 
 # =============================================================================
@@ -331,10 +349,12 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
 # =============================================================================
 def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
     """
-    Circular Hough transform on each aggregate's mask outline; adds
-    dp_hough_simple (mean circle diameter inside the aggregate).
-    CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs.
+    Circular Hough transform on each aggregate's mask outline; returns a new
+    Aggs with dp_hough_simple (mean circle diameter inside the aggregate).
+    CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs; returns a
+    new Aggs (input not modified).
     """
+    Aggs = Aggs.copy()
     opts = opts or {'rmax': 50, 'rmin': 8, 'sens_val': 0.75}
     radii_range = np.arange(opts['rmin'] * 2, opts['rmax'])
     out = np.full(len(Aggs), np.nan)
@@ -363,21 +383,24 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
 def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
     """
     Modified Kook et al. (2016) algorithm: Hough circles on the pre-processed
-    image, assigned to aggregates through their masks. Adds dp_kook, dp and
-    Pp_kook (dict of circle centres/radii/statistics per aggregate).
+    image, assigned to aggregates through their masks. Returns a new Aggs
+    with dp_kook, dp and Pp_kook (dict of circle centres/radii/statistics per
+    aggregate). All circles found in each image are in
+    aggs.meta['kook'][img_id] = (centers, radii).
 
     Original code by Ben Gigone and Emre Karatas, adapted by Yiling Kang and
     Timothy Sipkens. Pre-processing: background subtraction, median filter,
     Laplacian sharpening, Canny edges, circular Hough transform.
 
-    CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs.
-    Returns (Aggs, centers, radii) for the last image, as before.
+    CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs. Returns only
+    the new Aggs (previously (Aggs, centers, radii) of the last image).
     """
     opts = opts or {'max_img_count': 255, 'self_subt': 0.8, 'mf': 1, 'alpha': 0.1,
                     'rmax': 50, 'rmin': 8, 'sens_val': 0.75}
+    Aggs = Aggs.copy()
     Aggs['dp_kook'] = np.nan
     Aggs['Pp_kook'] = None
-    centers = radii = None
+    circles = {}
 
     for img_id in tqdm(list(Aggs.img_ids)):
         idx_agg = Aggs.index[Aggs['img_id'] == img_id]
@@ -397,6 +420,7 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
         _, cx, cy, radii = hough_circle_peaks(res, radii_range, total_num_peaks=60,
                                               min_xdistance=25, min_ydistance=25, normalize=True)
         centers = np.column_stack((cy, cx))
+        circles[img_id] = (centers, radii)
 
         if f_plot and len(radii):
             fig, ax = plt.subplots(figsize=(7, 7))
@@ -415,5 +439,6 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
             Aggs.loc[aa, 'dp_kook'] = Pp['dpg']
 
     Aggs['dp'] = Aggs['dp_kook']
+    Aggs.meta['kook'] = circles
     print('\n')
-    return Aggs, centers, radii
+    return Aggs

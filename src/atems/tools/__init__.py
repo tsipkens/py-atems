@@ -15,7 +15,7 @@ from .progress import tqdm2, textdone, textblue, GREEN, BLUE, GRAY, RESET
 from .image import (to_uint8, to_rgb, _rgb, nice_length, scale_label, overlay_scale, render,
                     draw_yolo_detections, draw_microsam_particles, enhance_contrast,
                     bbox2mask, MASK_RGB, PALETTE_RGB)
-from .files import (load_config, load_imgs, detect_footer_scale, extract_scale_bar, load_dm,
+from .files import (ImageSet, load_config, load_imgs, detect_footer_scale, extract_scale_bar, load_dm,
                     load_dm3, load_microscopy_images, read_images, load_pixsizes,
                     write_pixsizes, save_data, load_data, write_aggs, write_images,
                     write_binary, write_yolo_detections, dm32img)

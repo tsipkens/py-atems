@@ -46,7 +46,9 @@ def test_load_imgs(sample, ref_load):
 def test_seg_kmeans(sample, ref_kmeans):
     imgs, pixsizes, _ = sample
     out = agg.seg_kmeans(imgs, pixsizes, v='v6.1')
-    masks = out[0]
+    assert isinstance(out, agg.SegResult)
+    masks = out.binary
+    assert len(out.extra['kmeans']) == len(masks) and 'features' not in out.extra
     assert len(masks) == len(ref_kmeans)
     for m, r in zip(masks, ref_kmeans):
         assert _iou(m, r) > 0.995
@@ -54,7 +56,8 @@ def test_seg_kmeans(sample, ref_kmeans):
 
 def test_seg_otsu(sample, ref_otsu):
     imgs, pixsizes, _ = sample
-    masks = agg.seg_otsu(imgs, pixsizes)
+    seg = agg.seg_otsu(imgs, pixsizes)
+    masks = seg.binary
     assert len(masks) == len(ref_otsu)
     for m, r in zip(masks, ref_otsu):
         np.testing.assert_array_equal(np.asarray(m, bool), r)
@@ -128,6 +131,7 @@ def test_pcm(sample, ref_kmeans, ref_aggs, opts, col):
     imgs, pixsizes, fns = sample
     a = agg.Aggs(ref_kmeans, pixsizes, imgs, fns, verbose=False)
     out = pp.pcm(a, opts=opts)
+    assert out is not a and 'dp_pcm' not in a.df.columns  # input unchanged
     np.testing.assert_allclose(out['dp_pcm'].to_numpy(float), ref_aggs[col].to_numpy(float),
                                rtol=RTOL, equal_nan=True)
     np.testing.assert_allclose(out['dp'].to_numpy(float), ref_aggs[col].to_numpy(float),
@@ -138,12 +142,53 @@ def test_pcm(sample, ref_kmeans, ref_aggs, opts, col):
 def test_edm_sbs(sample, ref_kmeans, ref_aggs):
     imgs, pixsizes, fns = sample
     a = agg.Aggs(ref_kmeans, pixsizes, imgs, fns, verbose=False)
-    out = pp.edm_sbs(a)
-    a2 = out[0]
+    a2 = pp.edm_sbs(a)
+    assert 'dp_edm' not in a.df.columns
+    ref_fit = np.load(os.path.join(os.path.dirname(__file__), 'reference', 'edm_S_fit.npy'))
+    np.testing.assert_allclose(a2.meta['edm_sbs']['S_fit'], ref_fit, rtol=1e-5)
     np.testing.assert_allclose(a2['dp_edm'].to_numpy(float), ref_aggs['dp_edm'].to_numpy(float),
                                rtol=1e-5, equal_nan=True)
     np.testing.assert_allclose(a2['sg_edm'].to_numpy(float), ref_aggs['sg_edm'].to_numpy(float),
                                rtol=1e-5, equal_nan=True)
+
+
+# -- return types -------------------------------------------------------------------
+def test_segresult_api(sample, ref_kmeans):
+    imgs, pixsizes, fns = sample
+    seg = agg.SegResult(list(ref_kmeans), method='test')
+    assert len(seg) == len(ref_kmeans) and seg[0] is seg.binary[0]
+    with pytest.raises(TypeError):
+        a, b, c = seg  # old tuple unpacking must fail loudly
+    a = agg.Aggs(seg, pixsizes, imgs, fns, verbose=False)
+    assert len(a) == 52
+    # labeled images take precedence (touching instances stay separate)
+    lab = [np.zeros(m.shape, np.int32) for m in ref_kmeans]
+    lab[0][10:30, 10:30] = 1
+    lab[0][10:30, 30:50] = 2  # touching the first
+    seg2 = agg.SegResult([l > 0 for l in lab], labeled=lab)
+    a2 = agg.Aggs(seg2, pixsizes, imgs, fns, verbose=False)
+    assert len(a2) == 2
+    b = tools.show(imgs, seg2, interactive=False)  # SegResult accepted by show
+    import matplotlib.pyplot as plt
+    plt.close(b.fig)
+
+
+def test_load_imgs_imageset():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = tools.load_imgs(os.path.join(root, 'images'), n=[0, 1])
+    assert isinstance(out, tools.ImageSet)
+    imgs, pixsizes, fns = out
+    assert len(imgs) == 2 and np.isnan(pixsizes).all() and len(fns) == 2
+
+
+def test_aggs_copy_assign_meta(aggs):
+    b = aggs.assign(x=1.0)
+    assert 'x' in b.df.columns and 'x' not in aggs.df.columns
+    b.meta['k'] = 1
+    assert 'k' not in aggs.meta
+    c = aggs.copy()
+    c['y'] = 2
+    assert 'y' not in aggs.df.columns
 
 
 # -- plotting smoke tests ----------------------------------------------------------------

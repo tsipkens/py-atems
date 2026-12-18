@@ -10,8 +10,8 @@ imgs = imgs0[0:25]
 
 
 # Get binary masks.
-binary = agg.seg_sam2(imgs, pixsizes)
+seg = agg.seg_sam2(imgs, pixsizes)
 
 
-tools.show(imgs[0:len(binary)], binary, pixsizes=pixsizes)
+tools.show(imgs[0:len(seg)], seg.binary, pixsizes=pixsizes[0:len(seg)])
 plt.show()

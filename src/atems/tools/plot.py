@@ -699,7 +699,8 @@ def show(imgs, masks=None, *, labels=None, idx=None, pixsizes=None, instances=No
     Parameters
     ----------
     imgs       : image or list of images.
-    masks      : binary mask(s), single colour.
+    masks      : binary mask(s), single colour; or a SegResult (its labeled
+                 images, if any, are shown as instances).
     labels     : integer label image(s), one colour per instance
                  (colors='okabe_ito', 'tol_bright', 'glasbey', 'tab10', ...).
     values     : per-image {label: value} dicts; colours instances by value
@@ -722,6 +723,8 @@ def show(imgs, masks=None, *, labels=None, idx=None, pixsizes=None, instances=No
     """
     imgs = _as_list(imgs)
     n = len(imgs)
+    if type(masks).__name__ == 'SegResult' and labels is None and masks.labeled is not None:
+        masks, labels = None, masks.labeled
     masks = _per_image(_as_list(masks), n, 'masks')
     labels = _per_image(_as_list(labels), n, 'labels')
     pixsizes = _per_image(pixsizes, n, 'pixsizes')

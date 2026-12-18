@@ -387,3 +387,46 @@ the changes below are checked to leave computed values unchanged.
   install path if it exists, else `tesseract` on the PATH (previously always the Windows path).
 - **Progress bars** fall back to `#` when the output stream cannot encode `█`. Previously
   they raised `UnicodeEncodeError` when output was redirected on Windows.
+
+### 9.3 Consistent return types
+Computed values are unchanged (checked by the regression tests); only the containers differ.
+
+**Segmentation returns `agg.SegResult`.** Its fields are `.binary` (list of masks),
+`.labeled` (instance label images or `None`), `.detections` (YOLO dicts or `None`), `.extra`
+(dict) and `.method`. `seg[i]` is `seg.binary[i]`. `agg.Aggs(seg, ...)` and
+`tools.show(imgs, seg)` accept it directly and use `.labeled` when present.
+
+| Call | Before | After |
+|---|---|---|
+| `agg.seg_kmeans` | `(binary, kmeans, features)` | `.binary`, `.extra['kmeans']`, `.extra['features']` (with `keep_features=True`) |
+| `agg.seg_otsu` | list, or a bare mask for one image | `.binary` (always a list) |
+| `agg.seg_carboseg`, `seg_sam2`, `seg_circles` | list | `.binary` |
+| `agg.seg_microsam` | list, or `(list, records)` | `.binary`, `.labeled`, `.extra['records']` (with `return_instances=True`) |
+| `agg.seg_usamy` | 2–4-tuple depending on `return_instances`/`return_detections` | `.binary`, `.labeled`, `.detections`, `.extra['records']` |
+| `pp.seg_usamy` | 1–3 values depending on `return_particles`/`return_detections` | `.binary`, `.detections`, `.extra['particles']` (with `return_particles=True`) |
+
+Unpacking a `SegResult` like the old tuples raises a `TypeError` instead of silently
+unpacking the list of masks. `return_detections` is no longer needed and is ignored.
+`pp.seg_usamy(aggregate_masks=...)` also accepts a `SegResult` or an `Aggs`.
+
+**Loaders return `tools.ImageSet`,** a named tuple `(imgs, pixsizes, fnames)`, so
+`imgs, pixsizes, fns = tools.load_imgs(...)` is unchanged.
+- `load_imgs(..., detect=False)` previously returned a bare list. It now returns an
+  `ImageSet` with NaN pixel sizes; use `.imgs` (or `[0]`) for the list.
+- `pixsizes` is now always a float numpy array (previously a list from `load_imgs`).
+
+**`pp` methods return a new `Aggs`; the input is not modified.** This fixes results on a
+filtered table (`pp.pcm(aggs[aggs.da > 50])`) silently not reaching the full table. Write
+`aggs = pp.pcm(aggs)`.
+- `pp.edm_sbs` returns only the `Aggs`, previously `(Aggs, dp_bin, S, S_fit)`. The
+  accumulated curve and its fit are in `aggs.meta['edm_sbs']` (keys `dp_bin`, `S`,
+  `S_fit`, `dp`, `sg`). This replaces the `dp_edm_tot`/`sg_edm_tot` columns, which were
+  set on the first row only.
+- `pp.hough_kook2` returns only the `Aggs`, previously `(Aggs, centers, radii)` of the
+  last image. The circles of every image are in `aggs.meta['kook'][img_id]`.
+
+**New on `Aggs`:**
+- `aggs.copy()` and `aggs.assign(col=values)` both return a new `Aggs`; the image data is
+  shared.
+- `aggs.meta` is a dict for results that aren't per-aggregate. It is copied with the table
+  and kept by `save`/`load`. Older pickles get an empty `meta`.

@@ -34,10 +34,10 @@ import matplotlib.pyplot as plt
 from atems import tools, agg, pp
 
 imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
-imgs_binary, _, _ = agg.seg_kmeans(imgs, pixsizes, v='v6.1')
+seg = agg.seg_kmeans(imgs, pixsizes, v='v6.1')   # SegResult: seg.binary = masks
 
-aggs = agg.Aggs(imgs_binary, pixsizes, imgs, fns)  # table of aggregates + masks
-pp.pcm(aggs)                                        # primary particle size (dp_pcm)
+aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # table of aggregates + masks
+aggs = pp.pcm(aggs)                         # new Aggs with primary particle size (dp_pcm)
 
 aggs.show()                    # page through images (arrow keys / slider / Jupyter widget)
 aggs.gallery(sort_by='da')     # page through cropped aggregates
