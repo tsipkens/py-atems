@@ -40,6 +40,7 @@ from ..utils import as_list, per_image
 from ..tools.progress import tqdm2 as tqdm
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
 from .result import SegResult
+from ..legacy._aggs_methods import LegacyAggsMixin
 
 # Columns in display order (others, e.g. dp_pcm, are appended).
 COLUMNS = ['id', 'img_id', 'label', 'fname', 'pixsize', 'num_pixels', 'area', 'da', 'Rg',
@@ -119,8 +120,12 @@ def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
     return lut[lab]
 
 
-class Aggs:
-    """Table of aggregates with access to their images and masks (see module doc)."""
+class Aggs(LegacyAggsMixin):
+    """
+    Table of aggregates with access to their images and masks (see module doc).
+    Old method names (get_binary, get_crop, imshow, imshow1, ...) come from
+    atems.legacy._aggs_methods.
+    """
 
     def __init__(self, imgs_binary=None, pixsizes=1.0, imgs=None, fnames=None, *,
                  imgs_labeled=None, remove_edge_aggs=False, maxagg=50, min_size=10,
@@ -186,17 +191,19 @@ class Aggs:
 
     def _subset(self, df):
         new = copy.copy(self)  # shares imgs/labels lists
-        new.df = df
+        # Own copy of the (small, scalar) table: adding columns to a filtered
+        # Aggs never touches the parent (and no SettingWithCopyWarning).
+        new.df = df.copy()
         new.meta = dict(self.meta)
         return new
+
+    def copy(self):
+        """New Aggs with a copy of the table (image and label data are shared)."""
+        return self._subset(self.df)
 
     def __setstate__(self, state):
         state.setdefault('meta', {})  # Aggs pickled before meta existed
         self.__dict__.update(state)
-
-    def copy(self):
-        """New Aggs with a copy of the table (image and label data are shared)."""
-        return self._subset(self.df.copy())
 
     def assign(self, **columns):
         """New Aggs with columns added or replaced (like DataFrame.assign)."""
@@ -326,14 +333,6 @@ class Aggs:
         idx = self.df.index if idx is None else np.atleast_1d(idx)
         return [self.mask(i, **kwargs) for i in idx]
 
-    def get_binary(self, idx=None, cropped=False, padding=0):
-        """Legacy: mask(s) of one/several/all aggregates."""
-        if idx is not None and np.isscalar(idx):
-            return self.mask(idx, crop=cropped, pad=padding)
-        if isinstance(idx, slice):
-            idx = self.df.index[idx]
-        return self.masks(idx, crop=cropped, pad=padding)
-
     def image(self, img_id):
         """Source image (or a synthetic image from the mask if none was given)."""
         if self.imgs is not None:
@@ -346,11 +345,6 @@ class Aggs:
         img = self.image(int(row.img_id))
         return img[max(int(row.r0) - pad, 0):int(row.r1) + pad,
                    max(int(row.c0) - pad, 0):int(row.c1) + pad]
-
-    get_crop = crop  # legacy
-
-    def get_objects_by_image(self, img_id):  # legacy
-        return self.by_image(img_id).df.to_dict('records')
 
     # -- display ------------------------------------------------------------
     def summary(self):
@@ -511,21 +505,6 @@ class Aggs:
                             title_cols=('da', 'Rg', f'dp_{dp_type}' if dp_type else 'dp'),
                             **kwargs)
 
-    # Legacy plotting names.
-    def imshow(self, idx=None, f_img=True, f_show=False, f_scale=False, f_text=True,
-               f_diam=True, f_dp=True, f_encl=False, color=None, **kwargs):
-        """Legacy: maps the f_* flags onto Aggs.show."""
-        annotate = ['centroid'] + ['id'] * f_text + ['Rg', 'da'] * f_diam + ['dp'] * f_dp \
-            + ['encl'] * f_encl
-        if color is not None:
-            kwargs['colors'] = [tuple(color)]
-        kwargs.pop('alpha', None)
-        return self.show(idx, annotate=annotate, scalebar=f_scale, **kwargs)
-
-    def imshow1(self, idx=0, padding=50, dp_type=''):
-        """Legacy: cropped view of aggregate(s); see show_agg."""
-        return self.show_agg(idx, pad=padding, dp_type=dp_type)
-
     def to_napari(self, viewer=None):
         """
         Open images, aggregate labels and per-aggregate points (with all table
@@ -583,28 +562,9 @@ class Aggs:
 
 # =============================================================================
 # FUNCTIONS
+# (analyze_binary and the DataFrame helpers get_binary, crop, autocrop,
+#  crop_agg, imshow, match, overlap are in atems.legacy.agg.)
 # =============================================================================
-def analyze_binary(imgs_binary, pixsize=1.0, imgs=None, fname=None, remove_edge_aggs=False,
-                   toplot=False, maxagg=50, **kwargs):
-    """
-    Analyze binary masks; returns an agg.Aggs object.
-
-    CHANGED: previously returned a DataFrame computed with a slower, separate
-    implementation. The Aggs object supports the same column access
-    (Aggs['da'], Aggs.loc, filtering), but some definitions differ:
-      * aspect_ratio = major/minor axis (previously bbox length/width),
-      * length -> height/width (bbox extents), area unchanged,
-      * perimeter, circularity, encl_*, sphericity: see agg.metrics,
-      * 'rect' and 'first_pixel' columns are replaced by r0, c0, r1, c1 and
-        the stored label images (use Aggs.mask(i)).
-    """
-    aggs = Aggs(imgs_binary, pixsize, imgs, fname, remove_edge_aggs=remove_edge_aggs,
-                maxagg=maxagg, **kwargs)
-    if toplot:
-        aggs.show()
-    return aggs
-
-
 def _iou_matrix(boxes_a, boxes_b):
     """Pairwise IoU of XYXY boxes, shape (N, M)."""
     a = np.asarray(boxes_a, dtype=float).reshape(-1, 4)
@@ -616,9 +576,6 @@ def _iou_matrix(boxes_a, boxes_b):
     inter = iw * ih
     area = lambda x: (x[:, 2] - x[:, 0]) * (x[:, 3] - x[:, 1])
     return inter / np.maximum(area(a)[:, None] + area(b)[None, :] - inter, 1e-6)
-
-
-compute_iou_matrix = _iou_matrix  # legacy name
 
 
 def match_detects_to_aggs(imgs_detect, aggs, iou_threshold=0.5):
@@ -654,87 +611,3 @@ def match_detects_to_aggs(imgs_detect, aggs, iou_threshold=0.5):
                         'iou_matrix': iou, 'one_to_one_matches': one,
                         'overlapping_matches': overlap})
     return results
-
-
-# -- Legacy helpers (work with agg.Aggs and with old DataFrames) --------------
-def autocrop(img_binary, img_orig=None, padding=3):
-    """Bounding rect [x, y, w, h] (+ padding) and cropped image(s)."""
-    x, y = np.nonzero(img_binary)
-    x0, x1 = max(x.min() - padding, 0), min(x.max() + padding, img_binary.shape[0])
-    y0, y1 = max(y.min() - padding, 0), min(y.max() + padding, img_binary.shape[1])
-    rect = [y0, x0, y1 - y0, x1 - x0]
-    if img_orig is not None:
-        return rect, crop(img_binary, rect), crop(img_orig, rect)
-    return rect, crop(img_binary, rect)
-
-
-def crop(img, rect, padding=0):
-    """Crop with rect = [x, y, w, h] (+ padding)."""
-    r0, r1 = max(rect[1] - padding, 0), min(rect[1] + rect[3] + padding, np.shape(img)[0])
-    c0, c1 = max(rect[0] - padding, 0), min(rect[0] + rect[2] + padding, np.shape(img)[1])
-    return img[r0:r1, c0:c1]
-
-
-def crop_agg(imgs, Aggs, idx=0, padding=0, **kwargs):
-    """Crop of the image around aggregate idx."""
-    if isinstance(Aggs, globals()['Aggs']):
-        return Aggs.crop(idx, pad=padding)
-    return crop(imgs[Aggs['img_id'][idx]], Aggs['rect'][idx], padding=padding)
-
-
-def get_binary(imgs_binary, Aggs, idx=0):
-    """Full-size mask of aggregate idx (agg.Aggs or legacy DataFrame with first_pixel)."""
-    if hasattr(Aggs, 'mask'):
-        return Aggs.mask(idx)
-    mask = np.asarray(imgs_binary[Aggs['img_id'][idx]])
-    r, c = Aggs['first_pixel'][idx]
-    _, lab = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
-    return lab == lab[r, c] if lab[r, c] else np.zeros(mask.shape, bool)
-
-
-def imshow(Aggs, imgs=None, imgs_binary=None, idx=0, padding=50, dp_type='', **kwargs):
-    """Cropped view of one aggregate (agg.Aggs or legacy DataFrame)."""
-    padding = kwargs.pop('border', padding)
-    if hasattr(Aggs, 'show_agg'):
-        return Aggs.show_agg(idx, pad=padding, dp_type=dp_type)
-    # Legacy DataFrame (rect, first_pixel, centroid).
-    import matplotlib.pyplot as plt
-    row = Aggs.loc[idx]
-    x0, y0, w, h = row['rect']
-    window = (y0 - padding, y0 + h + padding, x0 - padding, x0 + w + padding)
-    fig, ax = plt.subplots(figsize=(6, 6))
-    tools.draw(ax, imgs[row['img_id']], get_binary(imgs_binary, Aggs, idx), window=window,
-               pixsize=row['pixsize'])
-    cy, cx = row['centroid']
-    tools.add_points(ax, cx, cy)
-    tools.add_circles(ax, cx, cy, row['Rg'] / row['pixsize'], color=tools.ANNOT['Rg'], ls='--')
-    tools.add_circles(ax, cx, cy, row['da'] / 2 / row['pixsize'], color=tools.ANNOT['da'])
-    col = f'dp_{dp_type}' if dp_type else 'dp'
-    if col in row:
-        tools.add_circles(ax, cx, cy, row[col] / 2 / row['pixsize'], color=tools.ANNOT['dp'])
-    return fig, ax
-
-
-def match(Aggs1, Aggs2, tol=20):
-    """Pairs (i1, i2) of aggregates in the same image with centroids < tol px apart."""
-    c1, c2 = Aggs1['centroid'], Aggs2['centroid']
-    img1, img2 = Aggs1['img_id'], Aggs2['img_id']
-    pairs = []
-    for i in c1.index:
-        cand = c2[img2 == img1[i]]
-        if len(cand) == 0:
-            continue
-        d = np.linalg.norm(np.stack(cand.to_numpy()) - np.asarray(c1[i]), axis=1)
-        j = np.argmin(d)
-        if d[j] < tol:
-            pairs.append((i, cand.index[j]))
-    return pairs
-
-
-def overlap(idx, Aggs1, Aggs2, binary1=None, binary2=None):
-    """IoU of matched aggregate pairs (from match)."""
-    out = np.zeros(len(idx))
-    for k, (i1, i2) in enumerate(idx):
-        m1, m2 = get_binary(binary1, Aggs1, i1), get_binary(binary2, Aggs2, i2)
-        out[k] = np.logical_and(m1, m2).sum() / np.logical_or(m1, m2).sum()
-    return out

@@ -430,3 +430,29 @@ filtered table (`pp.pcm(aggs[aggs.da > 50])`) silently not reaching the full tab
   shared.
 - `aggs.meta` is a dict for results that aren't per-aggregate. It is copied with the table
   and kept by `save`/`load`. Older pickles get an empty `meta`.
+- Filtering (`aggs[...]`, `query`, `sort`, `by_image`) now gives the new `Aggs` its own
+  copy of the table. Adding a column to a filtered `Aggs` previously raised pandas'
+  `SettingWithCopyWarning`.
+
+### 9.4 `atems.legacy`: old names and signatures
+Old names and call styles now live in `atems.legacy`, which keeps the main modules
+limited to the current API. `from atems.legacy import tools, agg, pp` gives views of the
+`atems` modules with the old behaviour restored:
+
+| Module | Restored |
+|---|---|
+| `legacy.tools` | `imshow`, `imshow0`, `imshow2`, `imshow_binary`, `imshow_binary0`, `imshow_binary2`, `imshow_beside`, `imshow_yolo`, `imshow_usamy_pp`, `imshow_usamy_combined`, `imshow_agg`, `load_dm3`, `_rgb`; `load_imgs(detect=False)` returns a list |
+| `legacy.agg` | `seg_*` return the old tuples/lists; `seg_cnn`, `analyze_binary`, `compute_iou_matrix`; DataFrame helpers `get_binary`, `crop`, `autocrop`, `crop_agg`, `imshow`, `match`, `overlap` |
+| `legacy.pp` | `pcm`, `edm_sbs`, `hough_simple`, `hough_kook2` modify the `Aggs` in place and return the old values (`edm_sbs` → `(Aggs, dp_bin, S, S_fit)` with `dp_edm_tot`/`sg_edm_tot`; `hough_kook2` → `(Aggs, centers, radii)`); `seg_usamy` returns the old tuples |
+
+- **Old scripts need no changes.** The root shims (`import tools`, `import agg`,
+  `import pp`, `import pp.pp as pp`) resolve to these legacy views. Submodules
+  (`tools.progress`, `agg.aggs`, ...) and classes (`agg.Aggs`) are the real `atems` ones.
+- The old `Aggs` method names (`get_binary`, `get_crop`, `get_objects_by_image`,
+  `imshow`, `imshow1`) still work on every `Aggs`. They are defined in
+  `atems.legacy._aggs_methods` and mixed into `Aggs`.
+- `atems.pp` still accepts the DataFrame-based Aggs of earlier versions (with
+  `imgs_binary`); the DataFrame mask helper is in `atems.legacy.agg`.
+- To retire the legacy layer: move scripts to `from atems import ...` and the new return
+  types, then delete `src/atems/legacy/`, the root shims and the `LegacyAggsMixin` base
+  of `Aggs`.

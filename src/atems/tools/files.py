@@ -199,11 +199,6 @@ def load_dm(fd, n=None, to_scale=True):
     return ImageSet(imgs, pixsizes, selected)
 
 
-def load_dm3(fd, n=None, to_scale=True):
-    """Legacy name for load_dm (DM3 and DM4)."""
-    return load_dm(fd, n=n, to_scale=to_scale)
-
-
 def load_microscopy_images(fd):
     """Load raster and DM images in a folder with their nm/pixel calibration."""
     folder = Path(fd)

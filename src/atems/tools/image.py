@@ -59,9 +59,6 @@ def to_rgb(img):
     return np.ascontiguousarray(img)
 
 
-_rgb = to_rgb  # legacy name
-
-
 def nice_length(target):
     """Largest 1, 2 or 5 x 10^n that is <= target (used for scale bars)."""
     if not np.isfinite(target) or target <= 0:

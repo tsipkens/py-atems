@@ -21,7 +21,6 @@ from skimage.feature import canny
 from skimage.transform import hough_circle, hough_circle_peaks
 
 from .. import tools
-from .. import agg
 from ..tools.progress import tqdm2 as tqdm
 from ..paths import CONFIG_DIR
 from ..utils import as_list
@@ -127,7 +126,8 @@ def _crop_mask(Aggs, imgs_binary, i, pad):
     """
     if hasattr(Aggs, 'mask'):
         return Aggs.mask(i, crop=True, pad=pad)
-    m = agg.get_binary(imgs_binary, Aggs, i)
+    from ..legacy.agg import get_binary  # legacy DataFrame (first_pixel column)
+    m = get_binary(imgs_binary, Aggs, i)
     r, c = np.nonzero(m)
     return m[max(r.min() - pad, 0):r.max() + 1 + pad, max(c.min() - pad, 0):c.max() + 1 + pad]
 

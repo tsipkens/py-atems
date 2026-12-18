@@ -35,7 +35,7 @@ warnings.filterwarnings('ignore', message=r'(?s).*Intel OpenMP.*LLVM OpenMP',
                         category=RuntimeWarning)
 
 __all__ = ['rolling_ball', 'rolling_ball_double', 'bg_subtract', 'seg_kmeans', 'seg_otsu',
-           'seg_sam2', 'seg_microsam', 'seg_usamy', 'seg_carboseg', 'seg_cnn', 'seg_circles']
+           'seg_sam2', 'seg_microsam', 'seg_usamy', 'seg_carboseg', 'seg_circles']
 
 CONFIG_DIR = os.path.join(os.path.dirname(__file__), 'config')
 
@@ -374,8 +374,6 @@ def seg_carboseg(imgs, pixsizes=None, opts=None):
             imgs_binary[ii] = rolling_ball(imgs_binary[ii], pixsizes[ii], 0.8, 20).T
     return SegResult(list(imgs_binary), method='carboseg')
 
-
-seg_cnn = seg_carboseg  # legacy name
 
 
 def seg_circles(imgs, pixsizes=None, maxRadius=200):
