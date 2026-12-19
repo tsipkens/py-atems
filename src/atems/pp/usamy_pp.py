@@ -88,6 +88,10 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
     if len(scales) != len(imgs):
         raise ValueError('pixsizes must have one entry per image.')
     binaries, particles = [], []
+    # One bar for all images: each image is 1 unit, split evenly over its YOLO
+    # candidates (10 images with 5 candidates each: 10 % per image, 2 % per candidate).
+    print('Segmenting primary particles (usamy-pp):')
+    bar = tqdm(total=len(imgs))
     for image_index, (image, detection, scale) in enumerate(
         zip(imgs, imgs_detect_pp, scales), start=1
     ):
@@ -97,11 +101,6 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
         if not np.isnan(scale) and (not np.isfinite(scale) or scale <= 0):
             raise ValueError('Pixel sizes must be positive nm/pixel or None/NaN.')
         boxes, scores, classes, names = _detections(detection, shape)
-        print(
-            f"usamy-pp image {image_index}/{len(imgs)}: "
-            f"segmenting {len(boxes)} YOLO candidates...",
-            flush=True,
-        )
         source_indices = np.asarray(detection.get('source_indices', np.arange(len(boxes))))
         if source_indices.shape != (len(boxes),):
             raise ValueError('source_indices must align with detection boxes.')
@@ -109,10 +108,7 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
         union = np.zeros(shape, bool)
         records = []
         initialized = False
-        candidates = enumerate(zip(boxes, scores, classes))
-        if len(boxes):  # one progress bar per image, under the label above
-            candidates = tqdm(candidates, total=len(boxes))
-        for index, (box, confidence, class_id) in candidates:
+        for index, (box, confidence, class_id) in enumerate(zip(boxes, scores, classes)):
             record = {'detection_index': index, 'box': box.copy(), 'class_id': int(class_id),
                       'source_detection_index': int(source_indices[index]),
                       'class_name': names[int(class_id)], 'yolo_confidence': float(confidence),
@@ -152,8 +148,13 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
                         union[y1:y2, x1:x2] |= mask
             if return_particles:
                 records.append(record)
+            bar.update(1 / len(boxes))  # this candidate's share of the image
+        bar.n = image_index  # image done (also images without candidates; no float drift)
+        bar.refresh()
         binaries.append(union)
         particles.append(records)
+    bar.close()
+    print('DONE.\n')
     return (binaries, particles) if return_particles else binaries
 
 

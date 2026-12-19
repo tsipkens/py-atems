@@ -10,6 +10,7 @@ docs/CODE_figs.pptx
 *.xyz
 archive/
 *.pkl
+*.pkl.gz
 flags.json
 
 # Ignore heavy model files

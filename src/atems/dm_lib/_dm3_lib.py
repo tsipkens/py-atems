@@ -472,7 +472,23 @@ class DM3(object):
         # - create Tags repositories
         self._storedTags = []
         self._tagDict = {}
+        try:
+            self._parse()
+        except BaseException:
+            self._f.close()  # e.g. corrupt tags: do not leave the file open
+            raise
 
+    def close(self):
+        """Close the file. Read Image (or imagedata) first: they read from it."""
+        self._f.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def _parse(self):
         isDM3 = True
         ## read header (first 3 4-byte int)
         # get version
@@ -787,6 +803,15 @@ class DM4(object):
     those details while this adapter retains the existing ``Image``/``pxsize``
     interface expected by ``tools.load_dm3``.
     """
+
+    def close(self):
+        """No-op: ncempy reads the whole file in __init__ (same interface as DM3)."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def __init__(self, filename, debug=0, dataset_index=0):
         try:

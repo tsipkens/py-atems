@@ -91,7 +91,6 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
         imgs, imgs_detect_pp, pixsizes, opts=opts, checkpoint=checkpoint,
         device=device, segmenter=segmenter, return_particles=return_particles,
     )
-    print("uSAMY-pp: segmentation complete.", flush=True)
     if return_particles:
         binary, records = result
         return SegResult(binary, detections=imgs_detect_pp, extra={'particles': records},

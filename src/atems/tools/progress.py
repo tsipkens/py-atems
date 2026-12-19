@@ -46,7 +46,9 @@ class tqdm2(tqdm):
 
         rate = n / elapsed if elapsed > 0 else 0
         remaining = self.format_interval((total - n) / rate) if rate > 0 else "??:??"
-        return (f"{100 * frac:3.0f}%|{bar}| [{n}/{total}] "
+        # Fractional n (sub-steps, e.g. candidates within an image): show whole items done.
+        count = int(n + 1e-9) if isinstance(n, float) else n
+        return (f"{100 * frac:3.0f}%|{bar}| [{count}/{total}] "
                 f"[{self.format_interval(elapsed)}<{remaining}]")
 
 

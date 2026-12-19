@@ -57,6 +57,25 @@ plt.show()
 - **Figures:** `tools.show` / `aggs.show` / `aggs.gallery` draw one static matplotlib
   figure of up to 20 panels, with vector annotations, for detailed and saved plots.
 
+**Saving results.** Save named results to one compressed file and load them later by name:
+
+```python
+tools.save_workspace('out/run1.pkl.gz', aggs=aggs, seg=seg, pixsizes=pixsizes, fns=fns)
+
+ws = tools.load_workspace('out/run1.pkl.gz')   # dict: ws['aggs'], ws['seg'], ...
+globals().update(ws)                            # or restore the variable names
+```
+
+- Anything picklable can be saved: `Aggs` (with `meta`), `SegResult` (with uSAMY particle
+  records), `ImageSet`, arrays, DataFrames and dicts.
+- `images=False` leaves out the images inside `Aggs` and `ImageSet` objects (masks, tables and
+  `meta` are kept), which makes the file much smaller. Plots then draw the masks without the
+  TEM image.
+- Workspaces are pickles: load them only from a trusted source, and with a similar atems
+  version. For results to keep long term or share, also export the table with
+  `aggs.df.to_csv('out/aggs.csv')` (or `aggs.to_excel(...)`).
+- `aggs.save('out/aggs.pkl.gz')` / `agg.Aggs.load(...)` save and load a single `Aggs`.
+
 See [docs/CHANGES.md](docs/CHANGES.md) for the plotting and `Aggs` overhaul, speed-ups and
 changes in computed values relative to earlier versions. Older scripts written for
 `import tools, agg, pp` work with `from atems.legacy import tools, agg, pp` (section 9 of that file).

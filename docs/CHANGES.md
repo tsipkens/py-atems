@@ -533,6 +533,28 @@ viewer.stop()
 - **`wait()` ignores stale pages.** Pages send the server's token with hello/ping/bye, so a tab
   left open from an earlier viewer on the same port no longer keeps `wait()` from returning.
 
+### Saving a workspace: `tools.save_workspace` / `tools.load_workspace`
+Save named results to one compressed file and get them back by name:
+
+```python
+tools.save_workspace('out/run1.pkl.gz', aggs=aggs, seg=seg, seg_pp=seg_pp,
+                     pixsizes=pixsizes, fns=fns)
+ws = tools.load_workspace('out/run1.pkl.gz')     # dict: ws['aggs'], ws['seg_pp'], ...
+globals().update(ws)                              # or restore the variable names
+```
+
+- Saves anything picklable: `Aggs` (with `meta`), `SegResult` (with particle records),
+  `ImageSet`, arrays, DataFrames, dicts.
+- `images=False` drops the images held by `Aggs` and `ImageSet` objects, keeping labels,
+  tables and meta. For the six sample images: 20.5 MB → 0.3 MB. `aggs.show()` and
+  `aggs.view()` still work but draw the masks without the TEM image. Leave a separate `imgs`
+  list out yourself.
+- Gzip pickle (level 3), written atomically. The file records the atems version and the save
+  time, and loading prints a note if the version differs. Only load files from a trusted
+  source. Unlike `load_data` (a plain pickle that returns a tuple in save order), it returns
+  a dict.
+- `*.pkl.gz` is now in `.gitignore`.
+
 ### Imaging settings from DM files: `tools.load_dm_meta(fd)`
 `load_dm` keeps only the pixel size. `load_dm_meta` reads the other DM3/DM4 tags into a
 table, one row per file, in the same order as `load_dm(fd, n)`:

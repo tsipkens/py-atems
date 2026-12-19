@@ -3,6 +3,7 @@
 import json
 import os
 import pickle
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -169,25 +170,41 @@ def load_dm(fd, n=None, to_scale=True):
     """
     Load DM3/DM4 images; returns an ImageSet (imgs, pixsizes [nm/px],
     fnames). Note: fnames are file names relative to fd (load_imgs gives paths).
+
+    Files that cannot be read (corrupt tags, no usable calibration, not a
+    finite 2D image) are skipped with a warning naming the file, so fnames
+    lists only the files that were loaded.
     """
     from .. import dm_lib as dm
     print('Loading DM3/DM4 files:')
     selected = _dm_files(fd, n)
-    pixsizes = np.zeros(len(selected))
-    imgs = []
-    for ii, filename in enumerate(tqdm2(selected)):
-        f = dm.open_dm(os.path.join(fd, filename))
-        pixsizes[ii] = _dm_pixsize(f, filename)
-
-        img = np.asarray(f.Image, dtype=np.float32)
-        if img.ndim != 2 or not np.isfinite(img).all():
-            raise ValueError(f'{filename}: expected a finite 2D image.')
+    pixsizes, imgs, loaded, skipped = [], [], [], []
+    for filename in tqdm2(selected):
+        try:
+            with dm.open_dm(os.path.join(fd, filename)) as f:  # closes the file
+                pixsize = _dm_pixsize(f, filename)
+                img = np.asarray(f.Image, dtype=np.float32)
+            if img.ndim != 2 or not np.isfinite(img).all():
+                raise ValueError('expected a finite 2D image')
+        except Exception as exc:  # one bad file should not stop the folder
+            skipped.append((filename, exc))
+            continue
         img = img - img.min()  # not in place: dm_lib may return a read-only buffer
         if to_scale and img.max() > 0:
             img = 255 * img / img.max()
         imgs.append(img.astype(np.uint8))
+        pixsizes.append(pixsize)
+        loaded.append(filename)
     print('\n')
-    return ImageSet(imgs, pixsizes, selected)
+    _warn_skipped(skipped)  # after the bar, so it is not split
+    return ImageSet(imgs, np.asarray(pixsizes, dtype=float), loaded)
+
+
+def _warn_skipped(skipped):
+    """One warning per DM file that could not be read."""
+    for filename, exc in skipped:
+        warnings.warn(f'Skipped {filename}: could not be read ({exc}). '
+                      'The file may be corrupt; try a fresh copy.', stacklevel=3)
 
 
 _LENGTH_NM = {'m': 1e9, 'mm': 1e6, 'um': 1e3, 'micron': 1e3, 'nm': 1.0, 'pm': 0.001,
@@ -268,6 +285,9 @@ def load_dm_meta(fd, n=None, extra=None, tags=False):
 
     fd    : folder (files sorted and selected with n exactly as load_dm, so
             row i belongs to image i), a single file, or a list of file paths.
+            Unreadable files are skipped with a warning, as in load_dm. (A
+            file load_dm skips only for its calibration or pixels still has a
+            row here; match on fname if that matters.)
     extra : {column: tag path ending} for more tags, e.g.
             {'cs_mm': 'Microscope Info.Cs(mm)'} (raw values).
     tags  : also return the full tag dict per file: (df, [dict, ...]).
@@ -294,10 +314,15 @@ def load_dm_meta(fd, n=None, extra=None, tags=False):
     spec = dict(DM_META_TAGS)
     spec.update({k: ([v], None) for k, v in (extra or {}).items()})
 
-    rows, all_tags = [], []
+    rows, all_tags, skipped = [], [], []
     for name, path in zip(names, paths):
-        f = dm.open_dm(path)
-        t = dict(f.tags)
+        try:
+            f = dm.open_dm(path)
+            f.close()  # tags, size and calibration are already in memory
+            t = dict(f.tags)
+        except Exception as exc:  # skipped as in load_dm, so rows stay aligned
+            skipped.append((name, exc))
+            continue
         row = {'fname': name}
         try:
             row['pixsize'] = _dm_pixsize(f, name)
@@ -309,6 +334,7 @@ def load_dm_meta(fd, n=None, extra=None, tags=False):
             row[col] = v if kind is None else _convert(v, kind)
         rows.append(row)
         all_tags.append(t)
+    _warn_skipped(skipped)
     df = pd.DataFrame(rows)
     return (df, all_tags) if tags else df
 
@@ -382,6 +408,85 @@ def load_data(fname):
     print(f'Loaded {len(data)} variables: ({", ".join(data.keys())})')
     textdone()
     return tuple(data.values())
+
+
+_WORKSPACE_TAG = 'atems_workspace'
+
+
+def _n_vars(d):
+    return f'{len(d)} variable{"" if len(d) == 1 else "s"}'
+
+
+def _without_images(x):
+    """Copy of an Aggs / ImageSet without its images (other objects unchanged)."""
+    if hasattr(x, 'labels') and hasattr(x, 'df') and hasattr(x, '_subset'):  # Aggs
+        y = x._subset(x.df)
+        y.imgs = None
+        return y
+    if isinstance(x, ImageSet):
+        return x._replace(imgs=None)
+    return x
+
+
+def save_workspace(fname, images=True, **variables):
+    """
+    Save named results to one compressed file (gzip pickle) to load later.
+
+        tools.save_workspace('out/run1.pkl.gz', aggs=aggs, seg=seg, seg_pp=seg_pp,
+                             pixsizes=pixsizes, fns=fns)
+        ws = tools.load_workspace('out/run1.pkl.gz')      # dict: ws['aggs'], ...
+        globals().update(ws)                               # or restore the names
+
+    Anything picklable can be saved: Aggs (with meta), SegResult (with particle
+    records), ImageSet, arrays, DataFrames, dicts, lists.
+
+    images=False drops the images held by Aggs and ImageSet objects (labels,
+    tables and meta are kept), which makes the file much smaller; reload the
+    images from their files if needed. Other variables are saved as passed, so
+    leave out a separate `imgs` list as well.
+
+    Only load workspaces from a trusted source (unpickling can run code).
+    The file records the atems version; loading with a very different version
+    may fail if the classes have changed.
+    """
+    import gzip
+    from datetime import datetime
+    from .. import __version__
+    if not variables:
+        raise ValueError('Nothing to save: pass variables as keywords, e.g. aggs=aggs.')
+    if not images:
+        variables = {k: _without_images(v) for k, v in variables.items()}
+    payload = {_WORKSPACE_TAG: 1, 'version': __version__,
+               'saved': datetime.now().isoformat(timespec='seconds'),
+               'variables': variables}
+    _ensure_folder(fname)
+    tmp = f'{fname}.tmp'
+    with gzip.open(tmp, 'wb', compresslevel=3) as f:
+        pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, fname)  # no half-written file if interrupted
+    mb = os.path.getsize(fname) / 1e6
+    print(f'Saved {_n_vars(variables)} ({", ".join(variables)}) to {fname} '
+          f'({mb:.1f} MB{"" if images else ", without images"}).')
+
+
+def load_workspace(fname):
+    """
+    Load a file written by save_workspace; returns a dict {name: value}.
+    Use globals().update(tools.load_workspace(fname)) to restore the names.
+    Only load files from a trusted source.
+    """
+    import gzip
+    from .. import __version__
+    with gzip.open(fname, 'rb') as f:
+        payload = pickle.load(f)
+    if not (isinstance(payload, dict) and payload.get(_WORKSPACE_TAG)):
+        raise ValueError(f'{fname} is not an atems workspace (see tools.save_workspace).')
+    variables = payload['variables']
+    note = '' if payload.get('version') == __version__ else \
+        f'; saved with atems {payload.get("version")}, running {__version__}'
+    print(f'Loaded {_n_vars(variables)} ({", ".join(variables)}) '
+          f'saved {payload.get("saved")}{note}.')
+    return variables
 
 
 def write_aggs(fname, Aggs):

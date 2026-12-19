@@ -204,6 +204,44 @@ def test_show_smoke(sample, ref_kmeans, aggs, tmp_path):
     plt.close('all')
 
 
+def test_workspace_roundtrip(sample, aggs, tmp_path):
+    from atems.agg import SegResult
+    imgs, pixsizes, fns = sample
+    seg_pp = SegResult([np.zeros((4, 4), bool)], extra={'particles': [[{'mask': np.ones((2, 2), bool),
+                                                                        'crop_box': [0, 0, 2, 2]}]]},
+                       method='usamy_pp')
+    a = aggs.copy()
+    a.meta['kook'] = {0: (np.array([[5, 6]]), np.array([9]))}
+    fn = str(tmp_path / 'sub' / 'ws.pkl.gz')
+
+    tools.save_workspace(fn, aggs=a, seg_pp=seg_pp, data=sample, note='run 1')
+    ws = tools.load_workspace(fn)
+    assert list(ws) == ['aggs', 'seg_pp', 'data', 'note'] and ws['note'] == 'run 1'
+    pd.testing.assert_frame_equal(ws['aggs'].df, a.df)
+    assert np.array_equal(ws['aggs'].labels[1], a.labels[1])
+    assert np.array_equal(ws['aggs'].imgs[0], a.imgs[0])
+    assert np.array_equal(ws['aggs'].meta['kook'][0][0], [[5, 6]])
+    assert ws['seg_pp'].extra['particles'][0][0]['crop_box'] == [0, 0, 2, 2]
+    assert type(ws['data']).__name__ == 'ImageSet' and ws['data'].fnames == list(fns)
+
+    small = str(tmp_path / 'ws_small.pkl.gz')
+    tools.save_workspace(small, images=False, aggs=a, data=sample)
+    ws2 = tools.load_workspace(small)
+    assert ws2['aggs'].imgs is None and ws2['data'].imgs is None
+    assert a.imgs is not None and sample.imgs is not None        # inputs untouched
+    pd.testing.assert_frame_equal(ws2['aggs'].df, a.df)
+    assert os.path.getsize(small) < os.path.getsize(fn) / 2
+
+    with pytest.raises(ValueError):
+        tools.save_workspace(fn)
+    tools.save_data(str(tmp_path / 'plain.pkl'), {'x': 1})
+    import gzip, shutil
+    with open(tmp_path / 'plain.pkl', 'rb') as s, gzip.open(tmp_path / 'plain.pkl.gz', 'wb') as d:
+        shutil.copyfileobj(s, d)
+    with pytest.raises(ValueError, match='not an atems workspace'):
+        tools.load_workspace(str(tmp_path / 'plain.pkl.gz'))
+
+
 def test_dm_meta_tag_lookup():
     """load_dm_meta tag matching for DM3 (dm_lib) and DM4 (ncempy-style) keys."""
     from atems.tools import files
