@@ -81,11 +81,10 @@ globals().update(ws)                            # or restore the variable names
 
 ### Data structures
 
-```
-images (list) ──seg_*──► SegResult ──Aggs(seg, pixsizes, imgs, fnames)──► Aggs ──pp.*──► Aggs
-                         .labeled  .binary              (linked tables)        (new columns,
-                         .instances .info .detections                           primaries)
-```
+<p align="left">
+  <img src="docs/pipeline.svg"
+       alt="images → agg.seg_* → SegResult → agg.Aggs(seg, pixsizes, imgs, fnames) → Aggs → pp.* → Aggs">
+</p>
 
 **`SegResult`** is returned by every `agg.seg_*`. It holds per-image instance label images
 (`.labeled`) and masks (`.binary`; either one is derived from the other when used),

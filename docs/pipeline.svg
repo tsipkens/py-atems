@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="330" viewBox="0 0 660 330" role="img" aria-label="atems pipeline: images, agg.seg_*, SegResult, agg.Aggs, Aggs, pp.*, Aggs">
+  <style>
+    .name { font: 600 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1F2328; }
+    .core { fill: #2F6FEB; }
+    .desc { font: 13px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; fill: #656D76; }
+    .op   { font: 13px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; fill: #1F2328; }
+    .wire { stroke: #8C959F; stroke-width: 1.25; fill: none; }
+    .head { fill: #8C959F; }
+    @media (prefers-color-scheme: dark) {
+      .name, .op { fill: #E6EDF3; }
+      .core { fill: #5C8DFF; }
+      .desc { fill: #9AA4B5; }
+      .wire { stroke: #6E7681; }
+      .head { fill: #6E7681; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path class="head" d="M0,1 L9,5 L0,9 z"/>
+    </marker>
+  </defs>
+
+  <!-- images -->
+  <text class="name" x="20" y="34">images</text>
+  <text class="desc" x="150" y="34">list or LazyList</text>
+
+  <line class="wire" x1="34" y1="46" x2="34" y2="104" marker-end="url(#arrow)"/>
+  <text class="op" x="50" y="80">agg.seg_*</text>
+
+  <!-- SegResult -->
+  <text class="name" x="20" y="126">SegResult</text>
+  <text class="desc" x="150" y="126">.labeled  .binary  .instances  .info  .detections</text>
+
+  <line class="wire" x1="34" y1="138" x2="34" y2="196" marker-end="url(#arrow)"/>
+  <text class="op" x="50" y="172">agg.Aggs(seg, pixsizes, imgs, fnames)</text>
+
+  <!-- Aggs -->
+  <text class="name core" x="20" y="218">Aggs</text>
+  <text class="desc" x="150" y="218">linked tables (images, df, primaries, detections) + labels</text>
+
+  <line class="wire" x1="34" y1="230" x2="34" y2="288" marker-end="url(#arrow)"/>
+  <text class="op" x="50" y="264">pp.*</text>
+
+  <!-- Aggs (after pp) -->
+  <text class="name core" x="20" y="310">Aggs</text>
+  <text class="desc" x="150" y="310">+ dp columns, + primaries</text>
+</svg>
