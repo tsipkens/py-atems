@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from ..tools import tqdm2 as tqdm
 from ..paths import model_path
+from ..utils import crop_mask
 
 import cv2
 import numpy as np
@@ -353,9 +354,11 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
     CHANGED: imgs_labeled is now an int32 image where each accepted instance
     has its own label (later instances overwrite overlaps). Previously
     overlapping instances summed their labels into spurious values, and with
-    return_instances=True the tuple was nested incorrectly. Records include individual full-size masks,
+    return_instances=True the tuple was nested incorrectly. Records include each
+    instance's mask cropped to its extent ('mask' + 'crop_box' [x1, y1, x2, y2],
+    as the primary-particle records; utils.paste_mask restores the full size),
     class/confidence, merged box, merge count, SAM score and acceptance status.
-    Rejected detections remain in records with an empty mask and reason.
+    Rejected detections remain in records with mask None and a reason.
 
     NMM uses overlap plus an area-difference guard on the detections still available. 
     Boxes already removed by the YOLO detector cannot be recovered here.
@@ -398,8 +401,9 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
                                         "class_name": names[int(class_id)],
                                         "yolo_confidence": float(score)}
             if return_instances:
+                crop, crop_box = crop_mask(mask)
                 image_records.append({
-                    "mask": mask, "box": box.copy(), "label": label,
+                    "mask": crop, "crop_box": crop_box, "box": box.copy(), "label": label,
                     "class_id": int(class_id),
                     "class_name": names[int(class_id)], "yolo_confidence": float(score),
                     "nmm_group_size": int(size), "sam_predicted_iou": sam_score,
@@ -446,8 +450,9 @@ def segment_standalone(imgs, pixsizes=None, *, checkpoint=None, model_type="vit_
         image_records = []
         if return_instances:
             for label_id in np.unique(prediction[prediction > 0]):
+                crop, crop_box = crop_mask(prediction == label_id)
                 image_records.append({
-                    "mask": prediction == label_id, "instance_id": int(label_id),
+                    "mask": crop, "crop_box": crop_box, "instance_id": int(label_id),
                     "status": "accepted",
                 })
         binaries.append(binary)

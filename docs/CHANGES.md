@@ -732,3 +732,17 @@ circles were also stored in `aggs.meta['kook']`.
 - `dpm` (arithmetic mean) and `sg` are no longer columns. `sg` was `log(std(dp))`, not a
   geometric standard deviation.
 - Test: `test_hough_kook2_scalar_columns` in `tests/test_viewer.py` (slow).
+
+## 16. Data model: linked tables, stable IDs, lazy loading
+
+See the README section *Data structures* for the resulting model. Tests:
+`tests/test_data_model.py`.
+
+### 16.1 Aggregate records store cropped masks
+
+With `return_instances=True`, `agg.seg_usamy` and `agg.seg_microsam` records used to hold a
+full-size boolean mask per instance (100 images × 30 instances × 4 MP ≈ 12 GB). Each record
+now holds the mask cropped to its extent, `'mask'` + `'crop_box'` `[x1, y1, x2, y2]`, the
+same format as the primary-particle records. `utils.paste_mask(mask, crop_box, shape)`
+restores the full size (`utils.crop_mask` is the inverse). Rejected instances have
+`mask=None`. The `atems.legacy.agg` wrappers still return full-size masks.

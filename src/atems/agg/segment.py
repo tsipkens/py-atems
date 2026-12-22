@@ -320,7 +320,8 @@ def seg_microsam(imgs, pixsizes=None, *, return_instances=False, **kwargs):
     for b, recs in zip(binary, records):
         lab = np.zeros(np.shape(b), np.int32)
         for k, r in enumerate(recs, start=1):
-            lab[r['mask']] = k
+            x1, y1, x2, y2 = r['crop_box']
+            lab[y1:y2, x1:x2][r['mask']] = k
         labeled.append(lab)
     extra = {'records': records} if return_instances else {}
     return SegResult(binary, labeled=labeled, extra=extra, method='microsam')

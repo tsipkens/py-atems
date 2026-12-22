@@ -49,10 +49,18 @@ def seg_circles(imgs, pixsizes=None, maxRadius=200):
     return _agg.seg_circles(imgs, pixsizes, maxRadius).binary
 
 
+def _full_records(records, binary):
+    """Old records held full-size masks; the current ones hold crops (+ crop_box)."""
+    from ..utils import paste_mask
+    return [[dict(r, mask=paste_mask(r['mask'], r['crop_box'], np.shape(b))) for r in recs]
+            for recs, b in zip(records, binary)]
+
+
 def seg_microsam(imgs, pixsizes=None, return_instances=False, **kwargs):
     """Old return value: masks, or (masks, records) with return_instances=True."""
     r = _agg.seg_microsam(imgs, pixsizes, return_instances=return_instances, **kwargs)
-    return (r.binary, r.extra['records']) if return_instances else r.binary
+    return (r.binary, _full_records(r.extra['records'], r.binary)) if return_instances \
+        else r.binary
 
 
 def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *, yolo_opts=None,
@@ -65,7 +73,7 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *, yolo_opts=None,
                        return_instances=return_instances, **kwargs)
     out = [r.binary]
     if return_instances:
-        out.append(r.extra['records'])
+        out.append(_full_records(r.extra['records'], r.binary))
     if return_detections:
         out.append(r.detections)
     out.append(r.labeled)

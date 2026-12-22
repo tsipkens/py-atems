@@ -21,6 +21,24 @@ def as_list(x):
     return [x]
 
 
+def crop_mask(mask):
+    """Full-size bool mask -> (tight crop, crop_box [x1, y1, x2, y2]); (None, None) if empty."""
+    rows, cols = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
+    if not len(rows):
+        return None, None
+    y1, y2, x1, x2 = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+    return mask[y1:y2, x1:x2].copy(), [int(x1), int(y1), int(x2), int(y2)]
+
+
+def paste_mask(mask, crop_box, shape):
+    """Inverse of crop_mask: the crop placed in an all-False image of `shape`."""
+    full = np.zeros(shape, bool)
+    if mask is not None:
+        x1, y1, x2, y2 = crop_box
+        full[y1:y2, x1:x2] = mask
+    return full
+
+
 def by_img_id(x, n, name='particles'):
     """
     Per-image results -> {img_id: entry}, dropping None entries. x is a
