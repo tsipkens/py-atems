@@ -795,12 +795,22 @@ positions, so rows stay matched after filtering, concatenating, saving and loadi
   - `pp.summarize_primaries(aggs, method, stat='mean'|'gmean', min_n=1)` adds `dp_<m>`,
     `dp_std_<m>`, `n_pp_<m>` for any method, replacing `pp.summarize_particles`. Kook
     uses the geometric mean (`dp_kook` values unchanged); `hough_simple` now also adds
-    `dp_std_hough_simple` and `n_pp_hough_simple`.
+    `dp_std_hough_simple` and `n_pp_hough_simple`. It no longer accepts legacy DataFrame
+    tables or `imgs_binary` (nothing used them).
   - `aggs.primary_shapes(method)` gives `{img_id: (centers, radii) or records}` for
     `tools.show(..., instances=)`; `aggs.view(primaries='usamy')` reads the table.
   - `pp.usamy(aggs, detections=aggs.detections)` reuses stored PP boxes. Reused
     detections keep their original indices (`det_id`), so particle → box links are stable.
   - `pp.kook_stats` moved to `atems.legacy.pp` (used for the legacy `Pp_kook`).
+- **`aggs.match_detections(detections=None)`** (and
+  `agg.match_detects_to_aggs(aggs, detections=None, ...)`, arguments reordered) now returns a
+  new Aggs instead of changing the table in place. It matches boxes within each image by
+  `image_id` and adds `det_id`, `class_id`, `class_name`, `yolo_confidence` and `match_iou`
+  (NaN if unmatched). The boxes are stored in `aggs.detections` (kind `'aggregate'`), so a
+  later call without arguments re-matches against them. The per-image details it used to
+  return (IoU matrices, overlapping matches) were dropped. The `seg_usamy` guard is kept;
+  re-matching a matched Aggs is allowed.
+- Detections without class ids now get `class_id` NaN (previously 0).
 - `Aggs.concat([a, b], keys=['run1', 'run2'])` combines Aggs (image ids prefixed by the
   keys; repeated image ids are refused).
 - `aggs.add_image_columns(tools.load_dm_meta(fd))` adds imaging settings to `aggs.images`,

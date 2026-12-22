@@ -60,10 +60,11 @@ def detections_table(dets, image_ids, kind):
             continue
         boxes = np.asarray(d.get('boxes', []), float).reshape(-1, 4)
         src = d.get('source_indices', range(len(boxes)))
-        names = list(d.get('class_names', [np.nan] * len(boxes)))
-        for k, box, c, conf, name in zip(src, boxes, d.get('classes', [0] * len(boxes)),
-                                         d.get('confidences', [np.nan] * len(boxes)), names):
-            rows.append((image_id, f'{kind}:{int(k)}', kind, int(c), name, float(conf), *box))
+        nan = [np.nan] * len(boxes)
+        for k, box, c, conf, name in zip(src, boxes, d.get('classes', nan),
+                                         d.get('confidences', nan), d.get('class_names', nan)):
+            c = int(c) if np.isfinite(c) else np.nan  # class ids are ints when known
+            rows.append((image_id, f'{kind}:{int(k)}', kind, c, name, float(conf), *box))
     return pd.DataFrame(rows, columns=DET_COLUMNS)
 
 
@@ -75,7 +76,7 @@ def detection_dicts(table, image_ids, kind):
     for image_id in image_ids:
         g = groups.get(image_id, t.iloc[:0])
         out.append({'boxes': g[['x1', 'y1', 'x2', 'y2']].to_numpy(float).reshape(-1, 4),
-                    'classes': g['class_id'].to_numpy(int),
+                    'classes': g['class_id'].to_numpy(),
                     'confidences': g['confidence'].to_numpy(float),
                     'class_names': g['class_name'].tolist(),
                     'source_indices': np.array([int(s.split(':')[1]) for s in g['det_id']], int)})

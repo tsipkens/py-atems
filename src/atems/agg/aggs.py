@@ -763,13 +763,13 @@ class Aggs(LegacyAggsMixin):
         return viewer
 
     # -- matching / IO --------------------------------------------------------
-    def match_detections(self, imgs_detect, iou_threshold=0.5, overwrite=False):
+    def match_detections(self, detections=None, iou_threshold=0.5, overwrite=False):
         """
-        Assign YOLO classes to aggregates by box matching (see
+        New Aggs with YOLO classes assigned to aggregates by box matching (see
         match_detects_to_aggs). Not needed after seg_usamy, whose classes are
         exact: that raises a ValueError unless overwrite=True.
         """
-        return match_detects_to_aggs(imgs_detect, self, iou_threshold, overwrite)
+        return match_detects_to_aggs(self, detections, iou_threshold, overwrite)
 
     def save(self, fname, images=True):
         """
@@ -832,49 +832,53 @@ def _iou_matrix(boxes_a, boxes_b):
     return inter / np.maximum(area(a)[:, None] + area(b)[None, :] - inter, 1e-6)
 
 
-def match_detects_to_aggs(imgs_detect, aggs, iou_threshold=0.5, overwrite=False):
+MATCH_COLUMNS = ['det_id', 'class_id', 'class_name', 'yolo_confidence', 'match_iou']
+
+
+def match_detects_to_aggs(aggs, detections=None, iou_threshold=0.5, overwrite=False):
     """
-    Match YOLO boxes to aggregate bounding boxes (Hungarian, 1-to-1) and store
-    the matched class name in aggs['class_name']. Returns per-image details.
+    New Aggs with YOLO aggregate boxes matched to aggregate bounding boxes
+    (Hungarian, 1-to-1 within each image, IoU >= iou_threshold). Adds det_id,
+    class_id, class_name, yolo_confidence and match_iou (NaN if unmatched).
+
+    detections : YOLO dicts (a list per img_id or {img_id: det}) or a
+                 detections table; stored in aggs.detections (kind 'aggregate').
+                 Default: the 'aggregate' rows already in aggs.detections.
 
     For an Aggs built without classes (binary masks, label images, other
     seg_*). An Aggs built from a seg_usamy SegResult already has the exact
-    class of each aggregate (class_id, class_name, yolo_confidence), and this
-    approximate match would replace it, so that raises a ValueError unless
-    overwrite=True (which also drops class_id and yolo_confidence).
+    class of each aggregate, and this approximate match would replace it, so
+    that raises a ValueError unless overwrite=True. Re-matching is allowed.
     """
     from scipy.optimize import linear_sum_assignment
-    df = aggs.df
-    if 'class_id' in df.columns:
-        if not overwrite:
-            raise ValueError(
-                'This Aggs already has exact YOLO classes from seg_usamy (class_id, '
-                'class_name, yolo_confidence); box matching would replace them with '
-                'approximate ones. Pass overwrite=True to do it anyway.')
-        df.drop(columns=['class_id', 'yolo_confidence'], errors='ignore', inplace=True)
-    df['class_name'] = None
-    results = []
-    for img_id, det in enumerate(imgs_detect):
-        sub = df[df['img_id'] == img_id]
-        target = sub[['c0', 'r0', 'c1', 'r1']].to_numpy(float)
-        pred = np.asarray(det.get('boxes', []), dtype=float).reshape(-1, 4)
-        conf = det.get('confidences', [])
-        iou = _iou_matrix(pred, target)
+    if 'class_id' in aggs.df and 'match_iou' not in aggs.df and not overwrite:
+        raise ValueError(
+            'This Aggs already has exact YOLO classes from seg_usamy (class_id, '
+            'class_name, yolo_confidence); box matching would replace them with '
+            'approximate ones. Pass overwrite=True to do it anyway.')
+    new = aggs.copy()
+    if detections is None:
+        det = aggs.detections[aggs.detections['kind'] == 'aggregate']
+    else:
+        if not isinstance(detections, pd.DataFrame):
+            d = by_img_id(detections, len(aggs.labels), 'detections')
+            detections = tb.detections_table([d.get(i) for i in range(len(aggs.labels))],
+                                             aggs.image_ids, 'aggregate')
+        det = detections[detections['kind'] == 'aggregate']
+        other = aggs.detections[aggs.detections['kind'] != 'aggregate']
+        new.detections = tb.concat([other, det], tb.DET_COLUMNS)
 
-        def rec(p, t):
-            return {'pred_index': int(p), 'agg_df_index': int(sub.index[t]),
-                    'iou': float(iou[p, t]),
-                    'confidence': float(conf[p]) if len(conf) > p else None}
-
-        one, overlap = [], []
-        if iou.size:
-            for p, t in zip(*linear_sum_assignment(1 - iou)):
-                if iou[p, t] >= iou_threshold:
-                    one.append(rec(p, t))
-            overlap = [rec(p, t) for p, t in zip(*np.nonzero(iou >= iou_threshold))]
-        for m in one:
-            df.loc[m['agg_df_index'], 'class_name'] = det['class_names'][m['pred_index']]
-        results.append({'img_id': img_id, 'image_shape': det.get('image_shape'),
-                        'iou_matrix': iou, 'one_to_one_matches': one,
-                        'overlapping_matches': overlap})
-    return results
+    out = pd.DataFrame(np.nan, index=aggs.df.index, columns=MATCH_COLUMNS, dtype=object)
+    boxes = {k: g for k, g in det.groupby('image_id')}
+    for image_id, sub in aggs.df.groupby('image_id'):
+        d = boxes.get(image_id)
+        if d is None:
+            continue
+        iou = _iou_matrix(d[['x1', 'y1', 'x2', 'y2']], sub[['c0', 'r0', 'c1', 'r1']])
+        p, t = linear_sum_assignment(1 - iou)
+        keep = iou[p, t] >= iou_threshold
+        p, t = p[keep], t[keep]
+        vals = d[['det_id', 'class_id', 'class_name', 'confidence']].to_numpy(object)[p]
+        out.loc[sub.index[t], MATCH_COLUMNS] = np.column_stack([vals, iou[p, t]])
+    new.df = new.df.drop(columns=MATCH_COLUMNS, errors='ignore').join(out.infer_objects())
+    return new

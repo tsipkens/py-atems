@@ -443,34 +443,30 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
 # =============================================================================
 # HOUGH
 # =============================================================================
-def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
+def hough_simple(Aggs, f_plot=False, opts=None):
     """
     Circular Hough transform on each aggregate's mask outline; returns a new
     Aggs with dp_hough_simple (mean circle diameter inside the aggregate),
     dp_std_hough_simple and n_pp_hough_simple. The circles kept (centred inside
     their aggregate) are the 'hough_simple' rows of aggs.primaries;
     aggs.view(primaries='hough_simple') draws them.
-    CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs; returns a
-    new Aggs (input not modified).
+    CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs (legacy
+    DataFrame tables and imgs_binary are no longer accepted); returns a new
+    Aggs (input not modified).
     """
-    legacy = not hasattr(Aggs, 'primaries')
     Aggs = Aggs.copy()
     opts = opts or {'rmax': 50, 'rmin': 8, 'sens_val': 0.75}
     radii_range = np.arange(opts['rmin'] * 2, opts['rmax'])
-    out = np.full(len(Aggs), np.nan)
     circles = {}  # img_id -> lists of (row, col) centres and radii
 
-    for k, aa in enumerate(tqdm(list(Aggs.index))):
+    for aa in tqdm(list(Aggs.index)):
         pad = 50  # skimage's peak finder fails on very small images
-        m = _crop_mask(Aggs, imgs_binary, aa, pad=pad)
+        m = Aggs.mask(aa, crop=True, pad=pad)
         res = hough_circle(canny(m.astype(float)), radii_range)
         _, cx, cy, radii = hough_circle_peaks(res, radii_range, min_xdistance=40,
                                               min_ydistance=40, normalize=True)
         inside = m[cy, cx]
         cx, cy, radii = cx[inside], cy[inside], radii[inside]
-        if legacy:  # legacy DataFrame: only the column
-            out[k] = Aggs.loc[aa, 'pixsize'] * np.mean(2 * radii) if len(radii) else np.nan
-            continue
         row = Aggs.loc[aa]
         ox, oy = max(int(row['c0']) - pad, 0), max(int(row['r0']) - pad, 0)  # crop offset
         c = circles.setdefault(int(row['img_id']), ([], []))
@@ -482,9 +478,6 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
             tools.add_circles(b.axes[0], cx + ox, cy + oy, radii, color='r', lw=0.8)
 
     print('\n')
-    if legacy:
-        Aggs['dp_hough_simple'] = out
-        return Aggs
     Aggs._set_primaries('hough_simple', circles={
         i: (np.asarray(c, dtype=int).reshape(-1, 2), np.asarray(r)) for i, (c, r) in circles.items()})
     return summarize_primaries(Aggs, 'hough_simple')

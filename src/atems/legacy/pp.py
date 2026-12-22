@@ -38,8 +38,8 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
 
 
 def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
-    """Old behaviour: adds dp_hough_simple to Aggs in place and returns it."""
-    new = _pp.hough_simple(Aggs, f_plot, opts, imgs_binary)
+    """Old behaviour: adds dp_hough_simple to Aggs (an agg.Aggs) in place and returns it."""
+    new = _pp.hough_simple(Aggs, f_plot, opts)
     _write_back(Aggs, new, ['dp_hough_simple'])
     return Aggs
 

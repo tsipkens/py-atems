@@ -198,10 +198,14 @@ def test_aggs_yolo_classes():
     with pytest.raises(ValueError, match='overwrite=True'):
         a.match_detections(dets)
     assert a['class_name'].tolist() == ['aggregate', 'other', 'soot']  # unchanged
-    b = a.copy()
-    b.match_detections(dets, overwrite=True)
-    assert b['class_name'].tolist() == [None, None, 'box']
-    assert 'class_id' not in b.df and 'yolo_confidence' not in b.df
+    b = a.match_detections(dets, overwrite=True)
+    assert a['class_name'].tolist() == ['aggregate', 'other', 'soot']  # input untouched
+    assert b['class_name'].fillna('-').tolist() == ['-', '-', 'box']
+    assert b.df.det_id.iloc[2] == 'aggregate:0' and b.df.yolo_confidence.iloc[2] == 0.6
+    assert np.isnan(b.df.class_id.iloc[2])                  # no class ids given
+    assert b.detections.det_id.tolist() == ['aggregate:0']
+    assert b.match_detections()['class_name'].equals(b['class_name'])  # re-match: stored boxes
     plain = agg.Aggs([lab > 0], PIX, verbose=False)  # no classes: matching still works
-    plain.match_detections(dets)
-    assert 'box' in plain['class_name'].tolist()
+    m = plain.match_detections(dets)
+    assert 'box' in m['class_name'].tolist() and 'class_name' not in plain.df
+    assert (m.df.match_iou.dropna() >= 0.5).all()
