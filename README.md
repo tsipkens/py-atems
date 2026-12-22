@@ -77,7 +77,7 @@ globals().update(ws)                            # or restore the variable names
 - `aggs.save('out/aggs.pkl.gz')` / `agg.Aggs.load(...)` save and load a single `Aggs`.
 - `aggs.save_dir('out/run1')` / `agg.Aggs.load_dir('out/run1')` save an `Aggs` as a folder
   of portable files (CSV tables, PNG labels; no pickle). Loading is lazy: images are read
-  when used. See *Data structures* below.
+  when used. See *Data structures* below, including how moved source images are found.
 
 ### Data structures
 
@@ -85,6 +85,14 @@ globals().update(ws)                            # or restore the variable names
   <img src="docs/pipeline.svg"
        alt="images → agg.seg_* → SegResult → agg.Aggs(seg, pixsizes, imgs, fnames) → Aggs → pp.* → Aggs">
 </p>
+
+**Source images** are referenced, not copied (unless `save_dir(..., images=True)`).
+`save_dir` stores each image's path relative to the images' common folder (the *image
+root*), and records that root both as an absolute path and relative to the saved project
+folder. So a project still finds its images after the project and data move together, or
+when another user opens it from the same layout (e.g. a shared Dropbox). If the images are
+elsewhere, point to them with `agg.Aggs.load_dir('out/run1', image_dir='path/to/images')`.
+Images can be in their original subfolders or all in one folder.
 
 **`SegResult`** is returned by every `agg.seg_*`. It holds per-image instance label images
 (`.labeled`) and masks (`.binary`; either one is derived from the other when used),
