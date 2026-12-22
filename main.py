@@ -8,6 +8,7 @@ imgs, pixsizes, fns = tools.load_imgs('images', detect=True)
 
 # Run K-MEANS for all images
 seg = agg.seg_kmeans(imgs, pixsizes, v='v6.1')  # SegResult; masks in seg.binary
+# seg = agg.seg_usamy(imgs, pixsizes)
 
 aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # formerly agg.analyze_binary(...)
 

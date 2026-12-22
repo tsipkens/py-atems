@@ -553,7 +553,8 @@ class Aggs(LegacyAggsMixin):
             txt = rows.id.astype(str)
             if 'class_name' in rows.columns:
                 txt = txt + '.' + rows.class_name.astype(str).str[:3]
-            tools.add_text(ax, x, y, txt, size=size)
+            # Just past the corner of the centroid marker (s=18 -> ~2 pt half-width).
+            tools.add_text(ax, x, y, txt, size=size, offset=(2.5, 1.5))
 
     @staticmethod
     def _color_by(sub, color_by, value_cmap, norm, colorbar, kwargs):

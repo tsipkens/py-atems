@@ -49,6 +49,9 @@ class SegResult:
                  class_id, class_name, yolo_confidence for usamy. Computed on
                  first access.
     info       : the method's per-instance columns (img_id, label, ...), or None.
+                 Only seg_usamy (YOLO class, confidences) and seg_microsam
+                 (instance_id) give them; the other methods leave it None, so
+                 use `instances` for a table that always exists.
                  agg.Aggs adds them to the aggregate table.
     is_instance: True if the method gave instance labels.
     detections : YOLO detection dicts used as prompts (usamy), else None.
