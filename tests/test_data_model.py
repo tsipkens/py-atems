@@ -1,5 +1,7 @@
 """Data model: crop-mask records, SegResult instances, linked tables, project folders."""
 
+import os
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -146,3 +148,61 @@ def test_old_aggs_pickle_upgrade():
     assert old.image_ids == ['a', 'b'] and old.df.image_id.tolist() == ['a', 'a', 'b', 'b']
     assert old.meta == {'x': 1} and old.particles('kook').label.tolist() == [1]
     pd.testing.assert_frame_equal(old.images, a.images)
+
+
+# -- lazy loading and project folders ----------------------------------------------------------
+def test_lazy_list_and_loaders(tmp_path):
+    import pickle
+    from atems import tools
+    from atems.utils import LazyList, lazy_map, concat_lists
+    calls = []
+    x = LazyList(lambda i: calls.append(i) or i * 10, 5, cache=2)
+    assert x[1] == 10 and x[1] == 10 and calls == [1] and x[-1] == 40 and x[1:3] == [10, 20]
+    y = concat_lists([[1, 2], lazy_map(str, [3, 4])])
+    assert list(y) == [1, 2, '3', '4'] and isinstance(y, LazyList)
+    assert pickle.loads(pickle.dumps(lazy_map(str, [7])))[0] == '7'
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    eager = tools.load_imgs(os.path.join(root, 'images'), n=[0, 1])
+    lazy = tools.load_imgs(os.path.join(root, 'images'), n=[0, 1], lazy=True)
+    assert isinstance(lazy.imgs, LazyList) and lazy.fnames == eager.fnames
+    np.testing.assert_array_equal(lazy.imgs[1], eager.imgs[1])
+
+
+def test_save_load_dir(tmp_path):
+    from atems import pp
+    from atems.utils import LazyList
+    import cv2
+    a = two_images([str(tmp_path / 'a.png'), str(tmp_path / 'b.png')])
+    for f, img in zip(a.fnames, a.imgs):  # source images with a footer (cropped on load)
+        cv2.imwrite(f, np.vstack([img, np.full((7, 60), 255, np.uint8)]).astype(np.uint8))
+    disk = np.hypot(*np.mgrid[-3:4, -3:4]) <= 3
+    recs = [[{'mask': disk, 'crop_box': [9, 9, 16, 16], 'status': 'accepted',
+              'source_detection_index': 4}], []]
+    a = pp.usamy(a, recs, detections=[{'boxes': [[9, 9, 16, 16]], 'source_indices': [4]}, None])
+    a._set_primaries('kook', circles={1: (np.array([[40, 40]]), np.array([5]))})
+    a.meta['curve'] = {'S': np.arange(3.0), 'dp': 1.5}
+    sub = a[a.df.label == 2]                        # a filtered table saves as filtered
+
+    sub.save_dir(str(tmp_path / 'proj'))
+    b = agg.Aggs.load_dir(str(tmp_path / 'proj'))
+    assert isinstance(b.labels, LazyList) and isinstance(b.imgs, LazyList)
+    pd.testing.assert_frame_equal(b.df, sub.df, check_dtype=False)
+    pd.testing.assert_frame_equal(b.images, sub.images, check_dtype=False)
+    pd.testing.assert_frame_equal(b.primaries, sub.primaries, check_dtype=False)
+    pd.testing.assert_frame_equal(b.detections, sub.detections, check_dtype=False)
+    for i in range(2):
+        np.testing.assert_array_equal(b.labels[i], sub.labels[i])
+        np.testing.assert_array_equal(b.imgs[i], sub.imgs[i])  # footer cropped off
+    np.testing.assert_array_equal(b.pp_masks['a']['usamy:0'], disk)
+    assert b.meta['curve']['dp'] == 1.5 and b.meta['curve']['S'].tolist() == [0, 1, 2]
+    assert b.particles('usamy').id.tolist() == [] and len(b.particles('kook')) == 1
+    assert b.primary_shapes('usamy')[0][0]['crop_box'] == [9, 9, 16, 16]
+
+    a.save_dir(str(tmp_path / 'full'), images=True)
+    os.remove(a.fnames[0])                          # originals no longer needed
+    c = agg.Aggs.load_dir(str(tmp_path / 'full'), lazy=False)
+    assert isinstance(c.labels, list) and c.particles('usamy').label.tolist() == [1]
+    np.testing.assert_array_equal(c.imgs[0], a.imgs[0])
+    d = agg.Aggs.load_dir(str(tmp_path / 'proj'))   # source gone, not copied
+    assert d.imgs is None and len(d) == 2

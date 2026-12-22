@@ -18,7 +18,8 @@ from .image import (to_uint8, to_rgb, nice_length, scale_label, overlay_scale, r
                     draw_yolo_detections, draw_microsam_particles, enhance_contrast,
                     bbox2mask, MASK_RGB, PALETTE_RGB)
 from .files import (ImageSet, load_config, load_imgs, detect_footer_scale, extract_scale_bar,
-                    load_dm, load_dm_meta, DM_META_TAGS, load_microscopy_images, read_images, load_pixsizes,
+                    load_dm, load_dm_meta, DM_META_TAGS, load_microscopy_images, read_images,
+                    read_image, load_pixsizes,
                     write_pixsizes, save_data, load_data, save_workspace, load_workspace,
                     write_aggs, write_images,
                     write_binary, write_yolo_detections, dm32img)

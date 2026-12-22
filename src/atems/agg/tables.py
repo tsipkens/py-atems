@@ -60,7 +60,7 @@ def detections_table(dets, image_ids, kind):
             continue
         boxes = np.asarray(d.get('boxes', []), float).reshape(-1, 4)
         src = d.get('source_indices', range(len(boxes)))
-        names = list(d.get('class_names', [None] * len(boxes)))
+        names = list(d.get('class_names', [np.nan] * len(boxes)))
         for k, box, c, conf, name in zip(src, boxes, d.get('classes', [0] * len(boxes)),
                                          d.get('confidences', [np.nan] * len(boxes)), names):
             rows.append((image_id, f'{kind}:{int(k)}', kind, int(c), name, float(conf), *box))
@@ -120,7 +120,7 @@ def mask_rows(image_id, records, lab, pixsize, method):
         src = rec.get('source_detection_index')
         rows.append({'pp_id': pp_id, 'cx': x0 + cc.mean(), 'cy': y0 + rr.mean(),
                      'area_px': len(rr), 'mask_x0': x0, 'mask_y0': y0,
-                     'det_id': None if src is None else f'primary:{int(src)}',
+                     'det_id': np.nan if src is None else f'primary:{int(src)}',
                      'yolo_confidence': rec.get('yolo_confidence', np.nan),
                      'sam_predicted_iou': rec.get('sam_predicted_iou', np.nan)})
     t = pd.DataFrame(rows, columns=['pp_id', 'cx', 'cy', 'area_px', 'mask_x0', 'mask_y0',

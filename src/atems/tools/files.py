@@ -5,6 +5,7 @@ import os
 import pickle
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -13,6 +14,7 @@ import cv2
 import pandas as pd
 from PIL import Image
 
+from ..utils import lazy_map
 from .progress import tqdm2, textdone
 from .image import overlay_scale, draw_yolo_detections
 
@@ -41,7 +43,32 @@ def _read_gray(fn):
     return cv2.imread(fn, cv2.IMREAD_GRAYSCALE)
 
 
-def load_imgs(fd=None, n=None, detect=False):
+def _read_dm(path, to_scale=True):
+    """DM3/DM4 file -> (uint8 image, scaled to 0..255 if to_scale; pixel size nm/px)."""
+    from .. import dm_lib as dm
+    with dm.open_dm(path) as f:  # closes the file
+        pixsize = _dm_pixsize(f, os.path.basename(path))
+        img = np.asarray(f.Image, dtype=np.float32)
+    if img.ndim != 2 or not np.isfinite(img).all():
+        raise ValueError('expected a finite 2D image')
+    img = img - img.min()  # not in place: dm_lib may return a read-only buffer
+    if to_scale and img.max() > 0:
+        img = 255 * img / img.max()
+    return img.astype(np.uint8), pixsize
+
+
+def read_image(path, shape=None):
+    """
+    One grayscale image as the loaders give it (DM files scaled to uint8 as in
+    load_dm), cropped to shape (height, width) if given (e.g. without the footer).
+    """
+    img = _read_dm(path)[0] if str(path).lower().endswith(DM_EXT) else _read_gray(str(path))
+    if img is None:
+        raise FileNotFoundError(f'Could not read image {path}')
+    return img if shape is None else img[:shape[0], :shape[1]]
+
+
+def load_imgs(fd=None, n=None, detect=False, lazy=False):
     """
     Load grayscale images.
 
@@ -50,6 +77,9 @@ def load_imgs(fd=None, n=None, detect=False):
     load_imgs(fd, n)       only images with indices n.
     detect=True            also crop the footer and find the pixel size
                            (pixsizes.csv in the folder if present, else OCR).
+    lazy=True              read each image only when it is used (a LazyList that
+                           keeps the last few); no footer cropping, so with
+                           detect=True the pixel sizes must come from pixsizes.csv.
 
     Returns an ImageSet (imgs, pixsizes, fnames); with detect=False the
     images are uncropped and pixsizes are NaN.
@@ -76,6 +106,15 @@ def load_imgs(fd=None, n=None, detect=False):
 
     if n is not None:
         fns = [fns[i] for i in np.atleast_1d(n)]
+
+    if lazy:
+        csv = fd is not None and os.path.exists(os.path.join(fd, 'pixsizes.csv'))
+        if detect and not csv:
+            raise ValueError('lazy=True with detect=True needs pixsizes.csv in the folder '
+                             '(footer OCR reads every image).')
+        pixsizes = load_pixsizes(fd, filenames=fns) if detect else np.full(len(fns), np.nan)
+        print(f'{len(fns)} images, read on access.\n')
+        return ImageSet(lazy_map(read_image, fns), np.asarray(pixsizes, float), fns)
 
     with ThreadPoolExecutor() as ex:
         raw = list(tqdm2(ex.map(_read_gray, fns), total=len(fns)))
@@ -166,7 +205,7 @@ def extract_scale_bar(image_path):
     return best
 
 
-def load_dm(fd, n=None, to_scale=True):
+def load_dm(fd, n=None, to_scale=True, lazy=False):
     """
     Load DM3/DM4 images; returns an ImageSet (imgs, pixsizes [nm/px],
     fnames). Note: fnames are file names relative to fd (load_imgs gives paths).
@@ -174,30 +213,38 @@ def load_dm(fd, n=None, to_scale=True):
     Files that cannot be read (corrupt tags, no usable calibration, not a
     finite 2D image) are skipped with a warning naming the file, so fnames
     lists only the files that were loaded.
+
+    lazy=True reads only the calibration now and each image when it is used
+    (a LazyList); a file whose pixels are unreadable then fails on access.
     """
     from .. import dm_lib as dm
     print('Loading DM3/DM4 files:')
     selected = _dm_files(fd, n)
     pixsizes, imgs, loaded, skipped = [], [], [], []
     for filename in tqdm2(selected):
+        path = os.path.join(fd, filename)
         try:
-            with dm.open_dm(os.path.join(fd, filename)) as f:  # closes the file
-                pixsize = _dm_pixsize(f, filename)
-                img = np.asarray(f.Image, dtype=np.float32)
-            if img.ndim != 2 or not np.isfinite(img).all():
-                raise ValueError('expected a finite 2D image')
+            if lazy:
+                with dm.open_dm(path) as f:
+                    pixsize = _dm_pixsize(f, filename)
+            else:
+                img, pixsize = _read_dm(path, to_scale)
+                imgs.append(img)
         except Exception as exc:  # one bad file should not stop the folder
             skipped.append((filename, exc))
             continue
-        img = img - img.min()  # not in place: dm_lib may return a read-only buffer
-        if to_scale and img.max() > 0:
-            img = 255 * img / img.max()
-        imgs.append(img.astype(np.uint8))
         pixsizes.append(pixsize)
         loaded.append(filename)
     print('\n')
     _warn_skipped(skipped)  # after the bar, so it is not split
+    if lazy:
+        paths = [os.path.join(fd, f) for f in loaded]
+        imgs = lazy_map(partial(_dm_image, to_scale=to_scale), paths)
     return ImageSet(imgs, np.asarray(pixsizes, dtype=float), loaded)
+
+
+def _dm_image(path, to_scale=True):
+    return _read_dm(path, to_scale)[0]
 
 
 def _warn_skipped(skipped):

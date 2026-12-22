@@ -50,6 +50,15 @@ class LazyList(Sequence):
         return f'LazyList({self.n} items, loaded on access)'
 
 
+def _apply(func, items, i):
+    return func(items[i])
+
+
+def lazy_map(func, items, cache=4):
+    """LazyList of func(item) for each item (e.g. a reader over file paths)."""
+    return LazyList(partial(_apply, func, list(items)), len(items), cache=cache)
+
+
 def _chained(lists, offsets, i):
     k = int(np.searchsorted(offsets, i, side='right')) - 1
     return lists[k][i - offsets[k]]

@@ -332,8 +332,8 @@ class Aggs(LegacyAggsMixin):
 
     @property
     def fnames(self):
-        """File name per image (aggs.images.fname)."""
-        return self.images['fname'].tolist()
+        """File name per image (aggs.images.fname; None if unknown)."""
+        return [None if pd.isna(f) else f for f in self.images['fname']]
 
     @property
     def image_ids(self):
@@ -790,6 +790,25 @@ class Aggs(LegacyAggsMixin):
     def load(fname):
         with gzip.open(fname, 'rb') as f:
             return pickle.load(f)
+
+    def save_dir(self, path, images=False):
+        """
+        Save as a folder of portable files: CSV tables, PNG label images and
+        npz particle masks (see agg.store). Source images are referenced by
+        path; images=True copies them into the folder too.
+        """
+        from .store import save_dir
+        save_dir(self, path, images)
+
+    @classmethod
+    def load_dir(cls, path, lazy=True, image_dir=None):
+        """
+        Load a folder written by save_dir. lazy=True reads label and source
+        images on first use (a few are cached). Source images come from the
+        folder, else their original paths, else image_dir.
+        """
+        from .store import load_dir
+        return load_dir(cls, path, lazy, image_dir)
 
     def to_excel(self, fname, **kwargs):
         self.df.to_excel(fname, index=False, **kwargs)

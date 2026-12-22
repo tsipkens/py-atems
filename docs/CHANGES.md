@@ -807,3 +807,27 @@ positions, so rows stay matched after filtering, concatenating, saving and loadi
   matched on file name (replaces the suggested `aggs.meta['images']`).
 - Aggs pickled by earlier versions still load: the tables are built and the old `meta`
   entries are moved into `primaries` / `detections`.
+
+### 16.4 Project folders and lazy loading
+
+- **`aggs.save_dir(path, images=False)` / `Aggs.load_dir(path, lazy=True, image_dir=None)`**
+  save an Aggs as portable files (`agg/store.py`): `manifest.json` (format and atems
+  version, `meta` as JSON), `images.csv`, `aggregates.csv`, `primaries.csv`,
+  `detections.csv`, `labels/NNNNN.png`, `pp_masks/NNNNN.npz`, and `images/NNNNN.png` with
+  `images=True`. Files are numbered by `img_id`. CSV is used because pyarrow is not
+  installed. The tables open in any tool, and nothing is unpickled. A 73-image uSAMY case is
+  1 MB and loads in under 1 s.
+  - Source images come from the folder, else from their original paths (`images.path`),
+    else from `image_dir/<fname>` (needed for `load_dm` results, whose fnames are names
+    only). They are cropped to the label size, so footers cut by `detect=True` stay cut.
+    DM files are scaled as in `load_dm`.
+  - `aggs.save` / `save_workspace` (pickle) are unchanged.
+- **Lazy loading:** `Aggs.load_dir` (default), `tools.load_imgs(..., lazy=True)` and
+  `tools.load_dm(..., lazy=True)` return images as a `utils.LazyList`. A `LazyList` reads
+  each item on first use and keeps the last few (labels 16, images 4). It works anywhere a
+  list of images does, and pickles as its file paths. `load_dm(lazy=True)` reads only the
+  calibration up front. `load_imgs(lazy=True, detect=True)` needs `pixsizes.csv` (footer
+  OCR reads every image). `tools.read_image(path, shape=None)` reads one image as the
+  loaders do.
+- Missing text in the tables is NaN (pandas' convention) in memory and after loading;
+  `aggs.fnames` still gives `None` for unknown names.
