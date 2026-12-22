@@ -29,7 +29,7 @@
 
   <!-- SegResult -->
   <text class="name" x="20" y="126">SegResult</text>
-  <text class="desc" x="150" y="126">.labeled  .binary  .instances  .info  .detections</text>
+  <text class="desc" x="150" y="126">.labeled  .binary  .instances  .detections</text>
 
   <line class="wire" x1="34" y1="138" x2="34" y2="196" marker-end="url(#arrow)"/>
   <text class="op" x="50" y="172">agg.Aggs(seg, pixsizes, imgs, fnames)</text>
