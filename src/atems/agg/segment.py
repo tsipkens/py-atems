@@ -329,9 +329,9 @@ def seg_microsam(imgs, pixsizes=None, *, return_instances=False, **kwargs):
 def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
               yolo_opts=None, return_instances=False, **kwargs):
     """
-    Detect aggregates with YOLO (det) and segment them with guided MicroSAM.
+    Detect aggregates with YOLO (atems.detect) and segment them with guided MicroSAM.
 
-    imgs_detect : YOLO detections to reuse (default: run det.detect_usamy_seg
+    imgs_detect : YOLO detections to reuse (default: run detect.detect_usamy_seg
                   with yolo_opts).
     Returns a SegResult with .binary, .labeled (one label per accepted
     instance; agg.Aggs uses it to keep touching instances separate),
@@ -340,12 +340,12 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
     CHANGED: previously returned a tuple whose length and order depended on
     return_instances/return_detections (that flag is no longer needed).
     """
-    from .. import det
+    from .. import detect
     if not isinstance(imgs, (list, tuple)):
         raise TypeError('imgs must be a list of images, e.g. [image].')
     kwargs.pop('return_detections', None)  # detections are always returned now
     if imgs_detect is None:
-        imgs_detect = det.detect_usamy_seg(imgs, **(yolo_opts or {}))
+        imgs_detect = detect.detect_usamy_seg(imgs, **(yolo_opts or {}))
 
     from . import microsam
     result = microsam.segment_usamy(imgs, imgs_detect, pixsizes,

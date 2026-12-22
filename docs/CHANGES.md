@@ -607,3 +607,27 @@ convert_checkpoint('models/MicroSAM-pp/Pytorch/MSAM_PP_V1.pt')
 - `StandaloneMicroSAM` loads through micro_sam's own loader and is unchanged. Its checkpoint
   is not yet in `models/`. When it is added, convert it the same way: the output keeps
   `decoder_state`, which micro_sam needs.
+
+---
+
+## 12. YOLO detection: `atems.det` → `atems.detect`
+
+The `det` package (`det/__init__.py`, `det/det.py` wrappers, `det/yolo.py`) is now one
+module, `atems/detect.py`.
+
+| Before | Now |
+|---|---|
+| `from atems import det`; `det.detect_yolo(imgs)` | `from atems import detect`; `detect.detect_yolo(imgs)` |
+| `det.detect_usamy_seg`, `det.detect_usamy_pp` | `detect.detect_usamy_seg`, `detect.detect_usamy_pp` (same arguments) |
+| `atems.det.yolo.Detector` | `atems.detect.Detector` |
+| default model names inside `Detector.__init__` | `detect.MODEL_FILES` (`detectV9.onnx`, `ppdetectV4.onnx`, under `MODEL_DIR`) |
+
+- No alias for `atems.det` is kept; only `agg.seg_usamy` and `pp.seg_usamy` used it.
+- `onnxruntime` is imported when a `Detector` is created, so `import atems.detect` works
+  without it (it is an optional `ml` dependency).
+- The code was condensed (541 → ~240 lines). Detections are identical to before (boxes,
+  classes, confidences, names and dtypes, checked on the sample images with both models).
+  An image with an unsupported shape now raises a `ValueError` instead of an
+  `UnboundLocalError`.
+- The stale `det/config/README.me` (models are loaded from `MODEL_DIR`, not that folder) was
+  removed.

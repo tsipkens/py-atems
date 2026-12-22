@@ -65,7 +65,7 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
                  return_particles=False, return_detections=None):
     """YOLO-guided microSAM primary-particle segmentation.
 
-    By default, detects PP with ``det.detect_usamy_pp``. Supply
+    By default, detects PP with ``detect.detect_usamy_pp``. Supply
     ``imgs_detect_pp`` to reuse PP detections. Supply ``aggregate_masks``
     (masks, a SegResult or an Aggs) to segment only PP detections centered
     inside the aggregates.
@@ -80,8 +80,8 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
     """
     if imgs_detect_pp is None:
         print(f"uSAMY-pp: loaded {len(imgs)} images. Detecting primary particles...", flush=True)
-        from .. import det
-        imgs_detect_pp = det.detect_usamy_pp(imgs, **(yolo_opts or {}))
+        from .. import detect
+        imgs_detect_pp = detect.detect_usamy_pp(imgs, **(yolo_opts or {}))
     if aggregate_masks is not None:
         if hasattr(aggregate_masks, 'imgs_binary'):  # agg.Aggs
             aggregate_masks = aggregate_masks.imgs_binary

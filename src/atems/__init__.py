@@ -16,7 +16,7 @@ Subpackages
     atems.viewer  fast browser-based image/mask viewer (atems.view)
     atems.agg     aggregate segmentation (seg_*) and the Aggs table
     atems.pp      primary particle sizing (pcm, edm_sbs, ...)
-    atems.det     YOLO detection (ONNX)
+    atems.detect  YOLO detection (ONNX)
     atems.dm_lib  DM3/DM4 reader
     atems.legacy  old call signatures (kept for existing scripts)
 """

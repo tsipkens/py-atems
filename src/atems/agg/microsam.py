@@ -304,7 +304,7 @@ def _segment_aggregate(segmenter, image_rgb, box, opts):
 
 
 def _detections(detection, shape):
-    """Validate and copy det.detect_yolo output; never mutate its arrays."""
+    """Validate and copy detect.detect_yolo output; never mutate its arrays."""
     if "image_shape" in detection and tuple(detection["image_shape"]) != tuple(shape):
         raise ValueError("YOLO image_shape differs from the image supplied to MicroSAM.")
     boxes = np.asarray(detection["boxes"], dtype=np.float32).copy()
@@ -343,7 +343,7 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
                       segmenter=None, return_instances=False):
     """usamy-seg: use existing YOLO detections as box prompts for MicroSAM.
 
-    imgs_detect is the list returned by det.detect_yolo(imgs). Returns a list
+    imgs_detect is the list returned by detect.detect_yolo(imgs). Returns a list
     of same-size boolean masks and a list of instance label images:
     (imgs_binary, imgs_labeled). With return_instances=True, returns
     (imgs_binary, per_image_records, imgs_labeled).

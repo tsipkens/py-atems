@@ -18,12 +18,12 @@
 device: null          # null selects CUDA when available; or "cuda" / "cpu"
 show_results: true
 
-# usamy aggregate detector (det.detect_yolo). ONNX input size is fixed
+# usamy aggregate detector (detect.detect_yolo). ONNX input size is fixed
 # at export.
 yolo:
   confidence: 0.10
   iou_threshold: 0.70
-  checkpoint_path: null   # null uses det/Config/detectV5.onnx
+  checkpoint_path: null   # null uses detect.MODEL_FILES['aggregate'] under MODEL_DIR
 
 # usamy aggregate MicroSAM (agg.seg_usamy). null uses MSAM_512_V2.weights.pt.
 # A checkpoint must be weights-only; convert a training checkpoint once with
@@ -55,11 +55,11 @@ microsam:
     tile_fraction: 0.25
     halo_fraction: 1.0
 
-# Primary-particle detector (det.detect_usamy_pp).
+# Primary-particle detector (detect.detect_usamy_pp).
 pp_yolo:
   confidence: 0.10
   iou_threshold: 0.70
-  checkpoint_path: null   # null uses det/Config/ppdetectV1.onnx
+  checkpoint_path: null   # null uses detect.MODEL_FILES['pp'] under MODEL_DIR
 
 # Primary-particle MicroSAM (pp.seg_usamy), a separate fine-tuned checkpoint.
 usamy_pp:
