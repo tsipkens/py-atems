@@ -1,8 +1,8 @@
 """
 Aggregate segmentation methods. Each seg_* function takes a list of images
-(and pixel sizes) and returns a SegResult (see agg.result): .binary is one
-mask per image; .labeled, .detections and .extra hold method-specific
-outputs.
+(and pixel sizes) and returns a SegResult (see agg.result) with the same
+interface: .labeled (instance labels), .binary, .instances (one row per
+instance); .info, .detections and .extra hold method-specific outputs.
 
 CHANGED: previously each method returned a different tuple/list (old
 signatures: atems.legacy).
@@ -12,6 +12,7 @@ import os
 import warnings
 
 import numpy as np
+import pandas as pd
 import cv2
 from PIL import Image
 from skimage import filters, measure, morphology
@@ -24,7 +25,7 @@ except ImportError:
     from skimage.morphology import rectangle  # older versions
 
 from .. import tools
-from ..utils import as_list, per_image
+from ..utils import as_list, per_image, LazyList
 from ..tools.progress import tqdm2 as tqdm
 from .result import SegResult
 
@@ -309,22 +310,24 @@ def seg_sam2(imgs, pixsizes=None, *args):
 def seg_microsam(imgs, pixsizes=None, *, return_instances=False, **kwargs):
     """
     Standalone aggregate MicroSAM segmentation (see agg.microsam).
-    Returns a SegResult with .labeled (MicroSAM instance labels) and, with
-    return_instances=True, .extra['records'].
+    Returns a SegResult with .labeled (MicroSAM instance labels), .info
+    (instance_id of each label) and, with return_instances=True,
+    .extra['records'].
     """
     from . import microsam
     imgs = as_list(imgs)
-    out = microsam.segment_standalone(imgs, pixsizes, return_instances=True, **kwargs)
-    binary, records = out
-    labeled = []
-    for b, recs in zip(binary, records):
+    binary, records = microsam.segment_standalone(imgs, pixsizes, return_instances=True, **kwargs)
+    labeled, info = [], []
+    for i, (b, recs) in enumerate(zip(binary, records)):
         lab = np.zeros(np.shape(b), np.int32)
         for k, r in enumerate(recs, start=1):
             x1, y1, x2, y2 = r['crop_box']
             lab[y1:y2, x1:x2][r['mask']] = k
+            info.append({'img_id': i, 'label': k, 'instance_id': r['instance_id']})
         labeled.append(lab)
     extra = {'records': records} if return_instances else {}
-    return SegResult(binary, labeled=labeled, extra=extra, method='microsam')
+    return SegResult(labeled=labeled, extra=extra, method='microsam',
+                     info=pd.DataFrame(info, columns=['img_id', 'label', 'instance_id']))
 
 
 def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
@@ -334,30 +337,31 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
 
     imgs_detect : YOLO detections to reuse (default: run detect.detect_usamy_seg
                   with yolo_opts).
-    Returns a SegResult with .binary, .labeled (one label per accepted
-    instance; agg.Aggs uses it to keep touching instances separate),
-    .detections, .extra['classes'] (per image, {label: {'class_id',
-    'class_name', 'yolo_confidence'}}; agg.Aggs adds these as columns) and,
-    with return_instances=True, .extra['records'].
+    Returns a SegResult with .labeled (one label per accepted instance;
+    agg.Aggs uses it to keep touching instances separate), .detections, .info
+    (per label: class_id, class_name, yolo_confidence, sam_predicted_iou,
+    nmm_group_size; agg.Aggs adds these as columns) and, with
+    return_instances=True, .extra['records'].
 
     CHANGED: previously returned a tuple whose length and order depended on
     return_instances/return_detections. Detections are always returned, and
     return_detections was removed.
     """
     from .. import detect
-    if not isinstance(imgs, (list, tuple)):
+    if not isinstance(imgs, (list, tuple, LazyList)):
         raise TypeError('imgs must be a list of images, e.g. [image].')
     if imgs_detect is None:
         imgs_detect = detect.detect_usamy_seg(imgs, **(yolo_opts or {}))
 
     from . import microsam
-    result = microsam.segment_usamy(imgs, imgs_detect, pixsizes, return_instances=return_instances,
-                                    return_classes=True, **kwargs)
-    extra = {'classes': result[-1]}
-    if return_instances:
-        extra['records'] = result[1]
-    return SegResult(result[0], labeled=result[-2], detections=imgs_detect, extra=extra,
-                     method='usamy')
+    labeled, rows, records = microsam.segment_usamy(imgs, imgs_detect, pixsizes,
+                                                    return_instances=return_instances, **kwargs)
+    info = pd.DataFrame([dict(img_id=i, **r) for i, rs in enumerate(rows) for r in rs],
+                        columns=['img_id', 'label', 'class_id', 'class_name', 'yolo_confidence',
+                                 'sam_predicted_iou', 'nmm_group_size'])
+    extra = {'records': records} if return_instances else {}
+    return SegResult(labeled=labeled, detections=imgs_detect, extra=extra, method='usamy',
+                     info=info)
 
 
 def seg_carboseg(imgs, pixsizes=None, opts=None):

@@ -51,8 +51,6 @@ COLUMNS = ['id', 'img_id', 'label', 'fname', 'pixsize', 'num_pixels', 'area', 'd
            'minor_axis_length', 'aspect_ratio', 'eccentricity', 'solidity',
            'feret_diameter_max', 'perimeter', 'circularity', 'encl_cx', 'encl_cy',
            'encl_r', 'encl_d', 'sphericity', 'Df']
-# Added when built from a SegResult that carries YOLO classes (seg_usamy).
-CLASS_COLUMNS = ['class_id', 'class_name', 'yolo_confidence']
 
 DEFAULT_ANNOTATE = ('centroid', 'id', 'Rg', 'da', 'dp')
 
@@ -72,39 +70,43 @@ def _small_dtype(n):
     return np.uint8 if n < 256 else (np.uint16 if n < 65536 else np.int32)
 
 
-def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
-                 remove_edge_aggs=False, max_coverage=0.25, max_edge_frac=0.2,
-                 return_source=False):
+def _dense(raw):
+    """Instance labels -> (labels 1..n with 0 = background, input value of each)."""
+    raw = np.asarray(raw)
+    if raw.dtype.kind in 'iub' and raw.size and raw.min() >= 0:  # fast path
+        uniq = np.flatnonzero(np.bincount(raw.ravel()))
+        lut = np.zeros(int(uniq[-1]) + 1, np.int32)
+        lut[uniq] = np.arange(len(uniq))
+        lab = lut[raw]
+    else:
+        uniq, inv = np.unique(raw, return_inverse=True)
+        lab = inv.reshape(raw.shape).astype(np.int32)
+    if uniq[0] != 0:  # no background value present: every value is an instance
+        lab += 1
+        uniq = np.concatenate([[0], uniq])
+    return lab, uniq
+
+
+def _label_image(labeled, *, min_size=10, max_aggs=50, remove_edge_aggs=False,
+                 max_coverage=0.25, max_edge_frac=0.2):
     """
-    Build a sequential label image (or None if the image is rejected).
-    With return_source=True, returns (label_image, source) where source[k - 1]
-    is the input label value (labeled) of new label k; (None, None) if rejected.
+    Sequential label image of the kept aggregates -> (label image, source,
+    status). source[k - 1] is the input label of new label k. status is 'ok',
+    or why the image was rejected (label image and source are then None).
 
     Image-level checks (unchanged in spirit from analyze_binary):
       * skip if aggregates not touching the border cover > max_coverage
         of the frame,
       * skip if any image edge is > max_edge_frac aggregate,
       * skip if no aggregates or more than max_aggs remain.
-    Aggregates smaller than min_size px (8-connected; previously the size
-    filter used 4-connectivity) are removed; edge aggregates are removed if
-    remove_edge_aggs.
+    Aggregates smaller than min_size px are removed; edge aggregates are
+    removed if remove_edge_aggs. (Binary masks become 8-connected components;
+    previously the size filter used 4-connectivity.)
     """
-    rejected = (None, None) if return_source else None
-    if labeled is not None:
-        raw = np.asarray(labeled)
-        uniq, inv = np.unique(raw, return_inverse=True)
-        lab = inv.reshape(raw.shape).astype(np.int32)
-        if uniq[0] != 0:  # no background value present
-            lab += 1
-            uniq = np.concatenate([[0], uniq])
-        n = int(lab.max())
-    else:
-        b = np.ascontiguousarray(np.asarray(binary) > 0, dtype=np.uint8)
-        n, lab = cv2.connectedComponents(b, connectivity=8, ltype=cv2.CV_32S)
-        n -= 1
-        uniq = np.arange(n + 1)  # source = connected-component number
+    lab, uniq = _dense(labeled)
+    n = len(uniq) - 1
     if n <= 0:
-        return rejected
+        return None, None, 'no aggregates'
 
     fg = lab > 0
     area = np.bincount(lab.ravel(), minlength=n + 1)
@@ -113,10 +115,10 @@ def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
     on_edge[0] = False
 
     if area[1:][~on_edge[1:]].sum() / lab.size > max_coverage:
-        return rejected
+        return None, None, f'aggregates cover > {max_coverage:g} of the image'
     edges = [fg[:, 0].mean(), fg[:, -1].mean(), fg[0].mean(), fg[-1].mean()]
     if max(edges) > max_edge_frac:
-        return rejected
+        return None, None, f'an image edge is > {max_edge_frac:g} aggregate'
 
     keep = area >= min_size
     keep[0] = False
@@ -124,11 +126,12 @@ def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
         keep &= ~on_edge
     n_keep = int(keep.sum())
     if n_keep == 0 or n_keep > max_aggs:
-        return rejected
+        return None, None, ('no aggregates after filtering' if n_keep == 0
+                            else f'more than {max_aggs} aggregates')
 
     lut = np.zeros(n + 1, dtype=_small_dtype(n_keep))
     lut[keep] = np.arange(1, n_keep + 1)
-    return (lut[lab], uniq[keep]) if return_source else lut[lab]
+    return lut[lab], uniq[keep], 'ok'
 
 
 class Aggs(LegacyAggsMixin):
@@ -154,22 +157,23 @@ class Aggs(LegacyAggsMixin):
         remove_edge_aggs, maxagg, min_size, max_coverage, max_edge_frac :
                        aggregate/image filters, see _label_image.
 
-        A SegResult from seg_usamy also carries the YOLO class of each instance
-        (.extra['classes']); these become the columns class_id, class_name and
-        yolo_confidence.
+        A SegResult's per-instance columns (.info, e.g. class_id, class_name and
+        yolo_confidence from seg_usamy) are added to the table.
         """
-        classes = None  # per image: {input label: {'class_id', 'class_name', ...}}
+        info = None
         if isinstance(imgs_binary, SegResult):
-            if imgs_labeled is None and imgs_binary.labeled is not None:
-                imgs_labeled = imgs_binary.labeled
-                classes = (imgs_binary.extra or {}).get('classes')
-            imgs_binary = imgs_binary.binary
-        self.meta = {}  # results that are not per-aggregate (e.g. pp.edm_sbs curve)
-        src = imgs_labeled if imgs_labeled is not None else imgs_binary
-        if src is None:
+            if imgs_labeled is None:
+                imgs_labeled, info = imgs_binary.labeled, imgs_binary.info
+        elif imgs_labeled is None and imgs_binary is not None:
+            imgs_labeled = SegResult(as_list(imgs_binary)).labeled  # connected components
+        if imgs_labeled is None:
             raise ValueError('Give imgs_binary or imgs_labeled.')
-        src = as_list(src)
+        self.meta = {}  # results that are not per-aggregate (e.g. pp.edm_sbs curve)
+        src = as_list(imgs_labeled)
         n = len(src)
+        info_cols = [] if info is None else [c for c in info.columns if c not in ('img_id', 'label')]
+        info = {} if info is None else {i: g.set_index('label')[info_cols]
+                                        for i, g in info.groupby('img_id')}
 
         self.imgs = as_list(imgs)
         self.pixsizes = np.asarray(per_image(pixsizes, n, 'pixsizes'), dtype=float)
@@ -181,12 +185,10 @@ class Aggs(LegacyAggsMixin):
             print('Analyzing aggregates:')  # before the bar, so it isn't split
         it = tqdm(range(n)) if verbose else range(n)
         for ii in it:
-            lab, source = _label_image(None if imgs_labeled is not None else src[ii],
-                                       src[ii] if imgs_labeled is not None else None,
-                                       min_size=min_size, max_aggs=maxagg,
-                                       remove_edge_aggs=remove_edge_aggs,
-                                       max_coverage=max_coverage, max_edge_frac=max_edge_frac,
-                                       return_source=True)
+            lab, source, status = _label_image(src[ii], min_size=min_size, max_aggs=maxagg,
+                                               remove_edge_aggs=remove_edge_aggs,
+                                               max_coverage=max_coverage,
+                                               max_edge_frac=max_edge_frac)
             if lab is None:  # rejected image: keep an empty label image (small dtype)
                 self.labels.append(np.zeros(np.shape(src[ii]), np.uint8))
                 continue
@@ -195,16 +197,14 @@ class Aggs(LegacyAggsMixin):
             m = len(res['num_pixels'])
             res.update(img_id=np.full(m, ii), label=np.arange(1, m + 1),
                        fname=[self.fnames[ii]] * m, pixsize=np.full(m, self.pixsizes[ii]))
-            if classes is not None:
-                info = [classes[ii].get(int(s), {}) for s in source]
-                res.update(class_id=[c.get('class_id', -1) for c in info],
-                           class_name=[c.get('class_name') for c in info],
-                           yolo_confidence=[c.get('yolo_confidence', np.nan) for c in info])
+            if info_cols:  # the method's columns of each kept instance
+                vals = info.get(ii, pd.DataFrame(columns=info_cols)).reindex(source)
+                res.update({c: vals[c].to_numpy() for c in info_cols})
             rows.append(pd.DataFrame(res))
         if verbose:
             print('DONE.\n')  # as the other stages (YOLO, uSAM, ...)
 
-        columns = COLUMNS + (CLASS_COLUMNS if classes is not None else [])
+        columns = COLUMNS + info_cols
         df = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=columns[1:])
         df.insert(0, 'id', np.arange(len(df)))
         self.df = df[columns]

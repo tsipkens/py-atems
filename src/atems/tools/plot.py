@@ -577,7 +577,7 @@ def show(imgs, masks=None, *, labels=None, idx=None, pixsizes=None, instances=No
     """
     imgs = _as_list(imgs)
     n = len(imgs)
-    if type(masks).__name__ == 'SegResult' and labels is None and masks.labeled is not None:
+    if type(masks).__name__ == 'SegResult' and labels is None and masks.is_instance:
         masks, labels = None, masks.labeled
     masks = _per_image(_as_list(masks), n, 'masks')
     labels = _per_image(_as_list(labels), n, 'labels')

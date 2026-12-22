@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from atems import agg, pp
@@ -177,10 +178,10 @@ def test_aggs_yolo_classes():
     lab[100:150, 100:160] = 7
     lab[5:7, 150:152] = 9       # 4 px: dropped by min_size
     lab[30:50, 40:80] = 5       # overlaps label 3
-    info = lambda i, name, c: dict(class_id=i, class_name=name, yolo_confidence=c)
-    classes = [{3: info(0, 'aggregate', 0.9), 7: info(1, 'soot', 0.8),
-                9: info(1, 'soot', 0.5), 5: info(2, 'other', 0.7)}]
-    seg = SegResult([lab > 0], labeled=[lab], extra={'classes': classes}, method='usamy')
+    info = pd.DataFrame({'img_id': 0, 'label': [3, 7, 9, 5], 'class_id': [0, 1, 1, 2],
+                         'class_name': ['aggregate', 'soot', 'soot', 'other'],
+                         'yolo_confidence': [0.9, 0.8, 0.5, 0.7]})
+    seg = SegResult(labeled=[lab], info=info, method='usamy')
     a = agg.Aggs(seg, PIX, verbose=False)
     assert a['class_name'].tolist() == ['aggregate', 'other', 'soot']
     assert a['class_id'].tolist() == [0, 2, 1]

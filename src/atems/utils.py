@@ -1,17 +1,65 @@
 """Small helpers shared across subpackages (no plotting or heavy imports)."""
 
+import threading
+from collections import OrderedDict
+from collections.abc import Sequence
+
 import numpy as np
+
+
+class LazyList(Sequence):
+    """
+    Read-only list whose item i is made by loader(i) on first access (e.g. read
+    from disk or computed from another list); the last `cache` items are kept.
+    Works wherever a list of images is expected (len, indexing, iteration).
+    The loader must be picklable (a module-level function or functools.partial)
+    for the list to be saved with pickle.
+    """
+
+    def __init__(self, loader, n, cache=4):
+        self.loader, self.n, self.cache = loader, int(n), int(cache)
+        self._items, self._lock = OrderedDict(), threading.Lock()
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[j] for j in range(self.n)[i]]
+        i = range(self.n)[i]  # bounds check, negative indices
+        with self._lock:
+            if i in self._items:
+                self._items.move_to_end(i)
+                return self._items[i]
+        x = self.loader(i)
+        if self.cache:
+            with self._lock:
+                self._items[i] = x
+                while len(self._items) > self.cache:
+                    self._items.popitem(last=False)
+        return x
+
+    def __getstate__(self):  # drop the cache and lock when pickling
+        return {'loader': self.loader, 'n': self.n, 'cache': self.cache}
+
+    def __setstate__(self, state):
+        self.__init__(**state)
+
+    def __repr__(self):
+        return f'LazyList({self.n} items, loaded on access)'
 
 
 def as_list(x):
     """
     Image collection -> list. A 2D array or HxWx3/4 array is one image.
-    A SegResult gives its binary masks.
+    A SegResult gives its binary masks; a LazyList is returned as is.
     """
     if x is None:
         return None
+    if isinstance(x, LazyList):
+        return x
     if type(x).__name__ == 'SegResult':
-        return list(x.binary)
+        return x.binary
     if isinstance(x, np.ndarray):
         if x.ndim == 2 or (x.ndim == 3 and x.shape[-1] in (3, 4)):
             return [x]

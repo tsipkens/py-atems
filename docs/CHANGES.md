@@ -701,7 +701,8 @@ aggs[aggs.class_name == 'aggregate']                # use the model's class name
 ```
 
 - **`seg.extra['classes']`** (always, from `seg_usamy`): per image, `{label: {'class_id',
-  'class_name', 'yolo_confidence'}}` for each label in `seg.labeled`.
+  'class_name', 'yolo_confidence'}}` for each label in `seg.labeled`. (Later replaced by the
+  table `seg.info`, see section 16.2.)
 - **New columns** `class_id`, `class_name`, `yolo_confidence`, appended after the usual ones
   when `Aggs` is built from such a `SegResult`. Other inputs (binary masks, label images,
   other `seg_*`) give the same table as before, without these columns.
@@ -746,3 +747,26 @@ now holds the mask cropped to its extent, `'mask'` + `'crop_box'` `[x1, y1, x2, 
 same format as the primary-particle records. `utils.paste_mask(mask, crop_box, shape)`
 restores the full size (`utils.crop_mask` is the inverse). Rejected instances have
 `mask=None`. The `atems.legacy.agg` wrappers still return full-size masks.
+
+### 16.2 One output format for every segmenter
+
+Every `seg_*` returns a `SegResult` with the same interface:
+
+| Attribute | Content |
+|---|---|
+| `labeled` | instance label images. Given by `seg_usamy` and `seg_microsam`; for the binary methods, the 8-connected components of `binary`, computed per image on access |
+| `binary` | bool masks; `labeled > 0` when the method gave labels (no longer stored twice) |
+| `instances` | DataFrame, one row per instance: `img_id`, `label`, `area_px`, `x1`, `y1`, `x2`, `y2`, plus `info` |
+| `info` | the method's per-instance columns, or `None`. `seg_usamy`: `class_id`, `class_name`, `yolo_confidence`, `sam_predicted_iou`, `nmm_group_size`; `seg_microsam`: `instance_id` |
+| `is_instance` | `True` if the method gave instance labels |
+
+- **`Aggs` uses one path for every input:** label images, plus `info` joined on the input
+  label. The aggregate classes of section 14 now come from `seg.info` (replacing
+  `seg.extra['classes']`), and every `info` column is added, so `Aggs` from `seg_usamy` also
+  has `sam_predicted_iou` and `nmm_group_size`. Tables from binary masks are identical to
+  before (regression tests unchanged).
+- `SegResult(binary=None, labeled=None, detections=None, extra=None, method='', info=None)`:
+  give either masks or labels. `SegResult(masks)` works as before.
+- `microsam.segment_usamy` returns `(labeled, rows, records)`; `return_classes` was removed.
+- `SegResult`s pickled by earlier versions (e.g. in workspaces) still load; their
+  `extra['classes']` becomes `info`.

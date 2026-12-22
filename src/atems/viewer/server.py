@@ -511,7 +511,7 @@ def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=
         images = sorted(os.path.join(fd, f) for f in os.listdir(fd)
                         if f.lower().endswith(IMAGE_EXT))
     if type(masks).__name__ == 'SegResult':
-        masks = masks.labeled if masks.labeled is not None else masks.binary
+        masks = masks.labeled if masks.is_instance else masks.binary
     if isinstance(images, np.ndarray) and images.ndim == 2:
         images, masks = [images], (None if masks is None else [masks])
     images = list(images)
