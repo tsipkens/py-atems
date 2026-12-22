@@ -388,7 +388,10 @@ def _is_ours(url, token):
 
 # -- public API ------------------------------------------------------------------
 class Viewer:
-    """Handle for a running viewer: .url, .flags, .flagged_indices, .show(), .stop()."""
+    """
+    Handle for a running viewer: .url, .flags, .flagged_indices, .show(), .wait() and
+    .stop() (aliases .close() and .exit()).
+    """
 
     def __init__(self, ds, server, thread, url, presence=None):
         self.dataset, self._server, self._thread, self.url = ds, server, thread, url
@@ -440,6 +443,7 @@ class Viewer:
         return self.flagged_indices
 
     def stop(self):
+        """Shut down the server (safe to call twice). Aliases: close(), exit()."""
         if not self.running:
             return
         self.running = False
@@ -447,6 +451,8 @@ class Viewer:
         self._server.server_close()
         self.dataset.pool.shutdown(wait=False, cancel_futures=True)
         print(f'[atems.viewer] stopped ({len(self.flags)} flagged).')
+
+    close = exit = stop
 
     def __repr__(self):
         return f'<Viewer {self.url} | {len(self.dataset)} images, {len(self.flags)} flagged>'

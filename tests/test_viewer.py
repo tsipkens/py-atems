@@ -117,6 +117,16 @@ def test_aggs_view_labels_and_subset(aggs, kw):
         v.stop()
 
 
+@pytest.mark.parametrize('method', ['close', 'exit'])
+def test_close_exit_alias_stop(aggs, kw, method):
+    v = aggs.view(img_ids=[0], **kw)
+    getattr(v, method)()
+    assert not v.running
+    with pytest.raises(OSError):  # server is gone (connection refused or timed out)
+        _get(v.url + 'index')
+    getattr(v, method)()  # second call is a no-op
+
+
 def test_primaries(aggs, kw):
     a = aggs.copy()
     lab = a.labels[0]
