@@ -39,7 +39,7 @@ import pandas as pd
 import cv2
 
 from .. import tools
-from ..utils import as_list, per_image
+from ..utils import as_list, per_image, by_img_id
 from ..tools.progress import tqdm2 as tqdm
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
 from .result import SegResult
@@ -51,6 +51,8 @@ COLUMNS = ['id', 'img_id', 'label', 'fname', 'pixsize', 'num_pixels', 'area', 'd
            'minor_axis_length', 'aspect_ratio', 'eccentricity', 'solidity',
            'feret_diameter_max', 'perimeter', 'circularity', 'encl_cx', 'encl_cy',
            'encl_r', 'encl_d', 'sphericity', 'Df']
+# Added when built from a SegResult that carries YOLO classes (seg_usamy).
+CLASS_COLUMNS = ['class_id', 'class_name', 'yolo_confidence']
 
 DEFAULT_ANNOTATE = ('centroid', 'id', 'Rg', 'da', 'dp')
 
@@ -71,9 +73,12 @@ def _small_dtype(n):
 
 
 def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
-                 remove_edge_aggs=False, max_coverage=0.25, max_edge_frac=0.2):
+                 remove_edge_aggs=False, max_coverage=0.25, max_edge_frac=0.2,
+                 return_source=False):
     """
     Build a sequential label image (or None if the image is rejected).
+    With return_source=True, returns (label_image, source) where source[k - 1]
+    is the input label value (labeled) of new label k; (None, None) if rejected.
 
     Image-level checks (unchanged in spirit from analyze_binary):
       * skip if aggregates not touching the border cover > max_coverage
@@ -84,19 +89,22 @@ def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
     filter used 4-connectivity) are removed; edge aggregates are removed if
     remove_edge_aggs.
     """
+    rejected = (None, None) if return_source else None
     if labeled is not None:
         raw = np.asarray(labeled)
         uniq, inv = np.unique(raw, return_inverse=True)
         lab = inv.reshape(raw.shape).astype(np.int32)
         if uniq[0] != 0:  # no background value present
             lab += 1
+            uniq = np.concatenate([[0], uniq])
         n = int(lab.max())
     else:
         b = np.ascontiguousarray(np.asarray(binary) > 0, dtype=np.uint8)
         n, lab = cv2.connectedComponents(b, connectivity=8, ltype=cv2.CV_32S)
         n -= 1
+        uniq = np.arange(n + 1)  # source = connected-component number
     if n <= 0:
-        return None
+        return rejected
 
     fg = lab > 0
     area = np.bincount(lab.ravel(), minlength=n + 1)
@@ -105,10 +113,10 @@ def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
     on_edge[0] = False
 
     if area[1:][~on_edge[1:]].sum() / lab.size > max_coverage:
-        return None
+        return rejected
     edges = [fg[:, 0].mean(), fg[:, -1].mean(), fg[0].mean(), fg[-1].mean()]
     if max(edges) > max_edge_frac:
-        return None
+        return rejected
 
     keep = area >= min_size
     keep[0] = False
@@ -116,11 +124,11 @@ def _label_image(binary=None, labeled=None, *, min_size=10, max_aggs=50,
         keep &= ~on_edge
     n_keep = int(keep.sum())
     if n_keep == 0 or n_keep > max_aggs:
-        return None
+        return rejected
 
     lut = np.zeros(n + 1, dtype=_small_dtype(n_keep))
     lut[keep] = np.arange(1, n_keep + 1)
-    return lut[lab]
+    return (lut[lab], uniq[keep]) if return_source else lut[lab]
 
 
 class Aggs(LegacyAggsMixin):
@@ -145,10 +153,16 @@ class Aggs(LegacyAggsMixin):
                        used instead of connected components of imgs_binary.
         remove_edge_aggs, maxagg, min_size, max_coverage, max_edge_frac :
                        aggregate/image filters, see _label_image.
+
+        A SegResult from seg_usamy also carries the YOLO class of each instance
+        (.extra['classes']); these become the columns class_id, class_name and
+        yolo_confidence.
         """
+        classes = None  # per image: {input label: {'class_id', 'class_name', ...}}
         if isinstance(imgs_binary, SegResult):
             if imgs_labeled is None and imgs_binary.labeled is not None:
                 imgs_labeled = imgs_binary.labeled
+                classes = (imgs_binary.extra or {}).get('classes')
             imgs_binary = imgs_binary.binary
         self.meta = {}  # results that are not per-aggregate (e.g. pp.edm_sbs curve)
         src = imgs_labeled if imgs_labeled is not None else imgs_binary
@@ -167,11 +181,12 @@ class Aggs(LegacyAggsMixin):
             print('Analyzing aggregates:')  # before the bar, so it isn't split
         it = tqdm(range(n)) if verbose else range(n)
         for ii in it:
-            lab = _label_image(None if imgs_labeled is not None else src[ii],
-                               src[ii] if imgs_labeled is not None else None,
-                               min_size=min_size, max_aggs=maxagg,
-                               remove_edge_aggs=remove_edge_aggs,
-                               max_coverage=max_coverage, max_edge_frac=max_edge_frac)
+            lab, source = _label_image(None if imgs_labeled is not None else src[ii],
+                                       src[ii] if imgs_labeled is not None else None,
+                                       min_size=min_size, max_aggs=maxagg,
+                                       remove_edge_aggs=remove_edge_aggs,
+                                       max_coverage=max_coverage, max_edge_frac=max_edge_frac,
+                                       return_source=True)
             if lab is None:  # rejected image: keep an empty label image (small dtype)
                 self.labels.append(np.zeros(np.shape(src[ii]), np.uint8))
                 continue
@@ -180,13 +195,19 @@ class Aggs(LegacyAggsMixin):
             m = len(res['num_pixels'])
             res.update(img_id=np.full(m, ii), label=np.arange(1, m + 1),
                        fname=[self.fnames[ii]] * m, pixsize=np.full(m, self.pixsizes[ii]))
+            if classes is not None:
+                info = [classes[ii].get(int(s), {}) for s in source]
+                res.update(class_id=[c.get('class_id', -1) for c in info],
+                           class_name=[c.get('class_name') for c in info],
+                           yolo_confidence=[c.get('yolo_confidence', np.nan) for c in info])
             rows.append(pd.DataFrame(res))
         if verbose:
             print('DONE.\n')  # as the other stages (YOLO, uSAM, ...)
 
-        df = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=COLUMNS[1:])
+        columns = COLUMNS + (CLASS_COLUMNS if classes is not None else [])
+        df = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=columns[1:])
         df.insert(0, 'id', np.arange(len(df)))
-        self.df = df[COLUMNS]
+        self.df = df[columns]
 
     # -- construction helpers ----------------------------------------------
     @classmethod
@@ -522,8 +543,10 @@ class Aggs(LegacyAggsMixin):
                    or a dict {name: source} to switch between methods:
                      'kook' / 'hough_simple'  circles from pp.hough_kook2 /
                                               pp.hough_simple (aggs.meta)
-                     SegResult                pp.seg_usamy(..., return_particles=True)
+                     'usamy'                  particles from pp.usamy (aggs.meta)
+                     SegResult                pp.seg_usamy
                      list per img_id          (centers, radii), uSAMY records or labels
+                     (or {img_id: ...})
                    Only particles centred inside an aggregate of this table are shown.
         **kwargs : passed to atems.viewer.view (flags_path, port, open_browser, ...).
 
@@ -537,22 +560,16 @@ class Aggs(LegacyAggsMixin):
 
         def pp_source(src):  # -> one entry per viewed image
             if isinstance(src, str):
-                key = {'hough': 'kook', 'hough_kook2': 'kook', 'simple': 'hough_simple'}.get(
-                    src.lower(), src.lower())
+                key = {'hough': 'kook', 'hough_kook2': 'kook', 'simple': 'hough_simple',
+                       'usamy_pp': 'usamy'}.get(src.lower(), src.lower())
                 if key not in self.meta:
-                    raise ValueError(f"No '{key}' circles in aggs.meta; run "
-                                     f"aggs = pp.{'hough_kook2' if key == 'kook' else key}(aggs) first.")
-                return [self.meta[key].get(i) for i in ids]
-            if type(src).__name__ == 'SegResult':
-                src = (src.extra or {}).get('particles')
-                if src is None:
-                    raise ValueError('The SegResult has no particle records; run '
-                                     'pp.seg_usamy(..., return_particles=True).')
-            src = list(src)
-            if len(src) != len(self.labels):
-                raise ValueError(f'primaries: {len(src)} entries for {len(self.labels)} images '
-                                 '(give one per img_id).')
-            return [src[i] for i in ids]
+                    func = {'kook': 'hough_kook2'}.get(key, key)
+                    raise ValueError(f"No '{key}' primaries in aggs.meta; run "
+                                     f"aggs = pp.{func}(aggs) first.")
+                src = self.meta[key]
+            else:
+                src = by_img_id(src, len(self.labels), 'primaries')
+            return [src.get(i) for i in ids]
 
         if primaries is not None:
             if not isinstance(primaries, dict):

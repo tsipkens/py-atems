@@ -4,9 +4,9 @@ Primary particles as vector shapes for the viewer (drawn as SVG in the page).
 Accepted per-image inputs (all in full-resolution image pixels):
     (centers, radii)        Hough circles, centers as (row, col)
                             (pp.hough_kook2 / pp.hough_simple -> aggs.meta[...])
-    {'centers', 'radii'}    the same as a dict (e.g. a Pp_kook entry)
-    [record, ...]           uSAMY particle records (pp.seg_usamy(...,
-                            return_particles=True).extra['particles'][i]):
+    {'centers', 'radii'}    the same as a dict (e.g. pp.kook_stats / legacy Pp_kook)
+    [record, ...]           uSAMY particle records (pp.usamy -> aggs.meta['usamy'],
+                            or pp.seg_usamy(...).extra['particles'][i]):
                             local 'mask' + 'crop_box' [x1, y1, x2, y2]; only
                             status 'accepted' records are drawn. They may overlap.
     label image (2D int)    one particle per non-zero label
@@ -101,29 +101,24 @@ def for_image(spec, agg_mask=None):
 def normalize(primaries, n):
     """
     primaries -> {name: list of n per-image inputs}. Accepts a dict {name: source}
-    or a single source; a source is a SegResult with extra['particles'] (uSAMY)
-    or a list with one entry per image.
+    or a single source; a source is a SegResult with extra['particles'] (uSAMY),
+    a list with one entry per image or {image index: entry}.
     """
+    from ..utils import by_img_id
     if primaries is None:
         return {}
     if not isinstance(primaries, dict):
         primaries = {default_name(primaries): primaries}
     out = {}
     for name, src in primaries.items():
-        if type(src).__name__ == 'SegResult':
-            src = (src.extra or {}).get('particles')
-            if src is None:
-                raise ValueError(f'primaries[{name!r}]: the SegResult has no particle records; '
-                                 'run pp.seg_usamy(..., return_particles=True).')
-        src = list(src)
-        if len(src) != n:
-            raise ValueError(f'primaries[{name!r}]: {n} images but {len(src)} entries.')
-        out[str(name)] = src
+        src = by_img_id(src, n, f'primaries[{name!r}]')
+        out[str(name)] = [src.get(i) for i in range(n)]
     return out
 
 
 NAMES = {'kook': 'Hough (Kook)', 'hough': 'Hough (Kook)', 'hough_kook2': 'Hough (Kook)',
-         'simple': 'Hough (simple)','hough_simple': 'Hough (simple)', 'usamy_pp': 'uSAMY'}
+         'simple': 'Hough (simple)','hough_simple': 'Hough (simple)', 'usamy_pp': 'uSAMY',
+         'usamy': 'uSAMY'}
 
 
 def default_name(src):

@@ -490,11 +490,12 @@ def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=
     flags_path : where flags are saved (default: flags.json next to the image
                files, else in the working directory).
     primaries : primary particles, shaded instead of the aggregates with the
-               Shade toggle (key p). A uSAMY SegResult (return_particles=True),
+               Shade toggle (key p). A uSAMY SegResult (pp.seg_usamy),
                a list with one entry per image (Hough (centers, radii), uSAMY
                records or a label image), or a dict {name: one of these} to
                switch between methods. Only particles centred inside a mask
-               region are shown. With an Aggs, also 'kook' / 'hough_simple'.
+               region are shown. With an Aggs, also 'kook' / 'hough_simple' /
+               'usamy'.
     """
     if hasattr(images, 'labels') and hasattr(images, 'df'):  # Aggs
         return images.view(flags_path=flags_path, port=port, cache_dir=cache_dir,

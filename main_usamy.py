@@ -18,14 +18,15 @@ seg = agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO, device=config.DEVICE,
 aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # uses seg.labeled
 aggs.show()
 
-# Primary particles inside the aggregates; records in seg_pp.extra['particles'].
-seg_pp = pp.seg_usamy(imgs, pixsizes, aggregate_masks=seg, yolo_opts=config.PP_YOLO,
-                      device=config.DEVICE, return_particles=True, **config.USAMY_PP)
+# Primary particles inside the aggregates: adds dp_usamy, dp_std_usamy, n_pp_usamy
+# and keeps the particle records in aggs.meta['usamy'].
+aggs = pp.usamy(aggs, yolo_opts=config.PP_YOLO, device=config.DEVICE, **config.USAMY_PP)
 
 if config.SHOW_RESULTS:
-    tools.show(imgs, seg.binary, instances=seg_pp.extra['particles'], pixsizes=pixsizes, fill=0)
+    particles = [aggs.meta['usamy'].get(i, []) for i in range(len(imgs))]
+    tools.show(imgs, seg.binary, instances=particles, pixsizes=pixsizes, fill=0)
 plt.show()
 
-# To run in veiwer. 
-# viewer = aggs.view(primaries=seg_pp)
+# To run in viewer.
+# viewer = aggs.view(primaries='usamy')
 # viewer.show()

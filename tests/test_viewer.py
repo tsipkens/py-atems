@@ -188,6 +188,24 @@ def test_hough_simple_stores_circles(aggs):
     assert n > 0 and 'hough_simple' not in aggs.meta
 
 
+@pytest.mark.slow
+def test_hough_kook2_scalar_columns(aggs):
+    from atems import pp
+    from atems.legacy import pp as legacy_pp
+    sub = aggs.by_image(int(aggs.df.img_id.iloc[0]))
+    out = pp.hough_kook2(sub)
+    assert 'Pp_kook' not in out.df and out.df.dtypes['n_pp_kook'].kind == 'i'
+    assert out.n_pp_kook.sum() > 0
+    # legacy rebuilds the old per-aggregate dicts from meta['kook'], consistently
+    old = sub.copy()
+    legacy_pp.hough_kook2(old)
+    for aa in out.index:
+        Pp = old.df.at[aa, 'Pp_kook']
+        assert Pp['Np'] == out.loc[aa, 'n_pp_kook'] == len(Pp['radii'])
+        assert np.isclose(Pp['dpg'], out.loc[aa, 'dp_kook'], equal_nan=True)
+        assert np.isclose(old.loc[aa, 'dp_kook'], out.loc[aa, 'dp_kook'], equal_nan=True)
+
+
 def test_view_paths_dtypes_missing_masks(tmp_path, kw):
     paths = sorted(os.path.join(ROOT, 'images', f) for f in os.listdir(os.path.join(ROOT, 'images'))
                    if f.lower().endswith('.tif'))[:2]

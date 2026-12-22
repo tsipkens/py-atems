@@ -17,8 +17,9 @@ class SegResult:
     extra      : method-specific outputs, e.g.
                    seg_kmeans: 'kmeans' (raw k-means masks), 'features' (if
                                keep_features=True)
-                   usamy:      'records' / 'particles' (per-instance dicts, if
-                               return_instances / return_particles)
+                   usamy:      'records' (per-instance dicts, if return_instances)
+                               and 'classes'
+                   usamy_pp:   'particles' (per-particle dicts)
     method     : name of the method that produced the result.
 
     agg.Aggs(seg, pixsizes, imgs, fnames) accepts a SegResult directly and

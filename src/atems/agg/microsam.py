@@ -340,13 +340,15 @@ def _detections(detection, shape):
 
 def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
                       model_type="vit_b", device=None, opts=None,
-                      segmenter=None, return_instances=False):
+                      segmenter=None, return_instances=False, return_classes=False):
     """usamy-seg: use existing YOLO detections as box prompts for MicroSAM.
 
     imgs_detect is the list returned by detect.detect_yolo(imgs). Returns a list
     of same-size boolean masks and a list of instance label images:
     (imgs_binary, imgs_labeled). With return_instances=True, returns
-    (imgs_binary, per_image_records, imgs_labeled).
+    (imgs_binary, per_image_records, imgs_labeled). With return_classes=True,
+    a per-image list of {label: {'class_id', 'class_name', 'yolo_confidence'}}
+    (the YOLO class of each label in imgs_labeled) is appended.
 
     CHANGED: imgs_labeled is now an int32 image where each accepted instance
     has its own label (later instances overwrite overlaps). Previously
@@ -362,34 +364,43 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
     if len(imgs_detect) != len(imgs):
         raise ValueError("imgs_detect must have one detection dictionary per image.")
     opts = _options(GuidedOptions, opts)
-    binaries, records, labels = [], [], []
+    binaries, records, labels, classes = [], [], [], []
 
     print('Processing with uSAM:')
     for image, detection in tqdm(zip(imgs, imgs_detect), total=len(imgs)):
         rgb = _rgb(image)
         shape = rgb.shape[:2]
-        boxes, scores, classes, names = _detections(detection, shape)
+        boxes, scores, det_classes, names = _detections(detection, shape)
         if opts.apply_nmm:
-            boxes, scores, classes, sizes = class_aware_nmm(
-                boxes, scores, classes, opts.nmm_threshold, opts.preserve_contained_boxes,
+            boxes, scores, det_classes, sizes = class_aware_nmm(
+                boxes, scores, det_classes, opts.nmm_threshold, opts.preserve_contained_boxes,
                 opts.nmm_max_size_difference_pct)
         else:
             sizes = np.ones(len(boxes), dtype=np.int32)
         binary = np.zeros(shape, dtype=bool)
         labeled = np.zeros(shape, dtype=np.int32)
-        image_records = []
+        image_records, image_classes = [], {}
+        next_label = 1  # a counter, so a label is never reused (labeled.max() + 1
+                        # could repeat one after an instance was fully overwritten)
         if len(boxes):
             if segmenter is None:
                 segmenter = MicroSAM(checkpoint, model_type, device)
             segmenter.begin_image()
-        for box, score, class_id, size in zip(boxes, scores, classes, sizes):
+        for box, score, class_id, size in zip(boxes, scores, det_classes, sizes):
             mask, sam_score, mode, status = _segment_aggregate(segmenter, rgb, box, opts)
             binary |= mask
+            label = 0
             if mask.any():
-                labeled[mask] = labeled.max() + 1
+                label = next_label
+                next_label += 1
+                labeled[mask] = label
+                image_classes[label] = {"class_id": int(class_id),
+                                        "class_name": names[int(class_id)],
+                                        "yolo_confidence": float(score)}
             if return_instances:
                 image_records.append({
-                    "mask": mask, "box": box.copy(), "class_id": int(class_id),
+                    "mask": mask, "box": box.copy(), "label": label,
+                    "class_id": int(class_id),
                     "class_name": names[int(class_id)], "yolo_confidence": float(score),
                     "nmm_group_size": int(size), "sam_predicted_iou": sam_score,
                     "sam_window_mode": mode, "status": status,
@@ -397,9 +408,11 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
         binaries.append(binary)
         labels.append(labeled)
         records.append(image_records)
+        classes.append(image_classes)
     print("DONE.\n")
 
-    return (binaries, records, labels) if return_instances else (binaries, labels)
+    out = (binaries, records, labels) if return_instances else (binaries, labels)
+    return out + (classes,) if return_classes else out
 
 
 def segment_standalone(imgs, pixsizes=None, *, checkpoint=None, model_type="vit_b",

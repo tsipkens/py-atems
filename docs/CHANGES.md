@@ -409,10 +409,11 @@ Computed values are unchanged (checked by the regression tests); only the contai
 | `agg.seg_carboseg`, `seg_sam2`, `seg_circles` | list | `.binary` |
 | `agg.seg_microsam` | list, or `(list, records)` | `.binary`, `.labeled`, `.extra['records']` (with `return_instances=True`) |
 | `agg.seg_usamy` | 2–4-tuple depending on `return_instances`/`return_detections` | `.binary`, `.labeled`, `.detections`, `.extra['records']` |
-| `pp.seg_usamy` | 1–3 values depending on `return_particles`/`return_detections` | `.binary`, `.detections`, `.extra['particles']` (with `return_particles=True`) |
+| `pp.seg_usamy` | 1–3 values depending on `return_particles`/`return_detections` | `.binary`, `.detections`, `.extra['particles']` (always; see section 13) |
 
 Unpacking a `SegResult` like the old tuples raises a `TypeError` instead of silently
-unpacking the list of masks. `return_detections` is no longer needed and is ignored.
+unpacking the list of masks. `return_detections` is no longer needed (later removed, see
+section 13).
 `pp.seg_usamy(aggregate_masks=...)` also accepts a `SegResult` or an `Aggs`.
 
 **Loaders return `tools.ImageSet`,** a named tuple `(imgs, pixsizes, fnames)`, so
@@ -513,8 +514,9 @@ viewer.stop()
   filled and outlined in one colour each, and the aggregate outline turns black.
   Only particles centred inside an aggregate of the table are shown, so filtering the
   `Aggs` filters them too. The fill and outline sliders apply to whichever is shaded.
-  Sources: `'kook'` (`pp.hough_kook2`, from `aggs.meta['kook']`), `'hough_simple'`, a uSAMY
-  `SegResult` from `pp.seg_usamy(..., return_particles=True)` (overlapping particles stay
+  Sources: `'kook'` (`pp.hough_kook2`, from `aggs.meta['kook']`), `'hough_simple'`,
+  `'usamy'` (`pp.usamy`, section 13), a uSAMY
+  `SegResult` from `pp.seg_usamy` (overlapping particles stay
   separate), or a per-image list of `(centers, radii)`, uSAMY records or label images. A dict
   `{'Hough': 'kook', 'uSAMY': seg_pp}` adds a method menu (`Shift+P` cycles). The particles
   are sent as small JSON (circles or contour paths in image pixels) and drawn as SVG, with
@@ -631,3 +633,99 @@ module, `atems/detect.py`.
   `UnboundLocalError`.
 - The stale `det/config/README.me` (models are loaded from `MODEL_DIR`, not that folder) was
   removed.
+
+## 13. uSAMY primary particles per aggregate: `pp.usamy`
+
+`pp.seg_usamy` measures each primary particle but does not link it to an aggregate, so scripts
+had to match and average the particles themselves. `pp.usamy` now works like the other `pp`
+methods: it takes an `Aggs` and returns a new one with per-aggregate columns, keeping the
+particles in `aggs.meta` (as `pp.hough_kook2` keeps its circles).
+
+```python
+seg  = agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO, device=config.DEVICE, **config.USAMY)
+aggs = agg.Aggs(seg, pixsizes, imgs, fns)
+aggs = pp.usamy(aggs, yolo_opts=config.PP_YOLO, device=config.DEVICE, **config.USAMY_PP)
+aggs.view(primaries='usamy')
+tools.save_workspace(fn, aggs=aggs)                 # particles are saved with aggs
+
+aggs = pp.usamy(aggs, ws['seg_pp'])                 # older workspaces: attach a saved seg_pp
+```
+
+- **Columns:** `dp_usamy` (mean area-equivalent diameter, nm), `dp_std_usamy`, `n_pp_usamy`,
+  and `dp` (= `dp_usamy`, as for the other methods). `min_n=` sets the minimum number of
+  particles for `dp_usamy`. Re-running replaces the columns.
+- **`aggs.meta`:** `'usamy'` = `{img_id: particle records}` (the viewer source),
+  `'usamy_particles'` = a table with one row per accepted particle (`img_id`, `record`,
+  `label`, `agg_id`, `cx`, `cy`, `area_px`, `dp_px`, `area`, `dp`, ...), and
+  `'usamy_detections'` = `{img_id: PP detections}` (pass back as `detections=` to re-run SAM
+  without YOLO).
+- **Assignment:** a particle belongs to the aggregate whose label is under its mask centroid,
+  the same rule the viewer uses. Particles on background or on an aggregate not in the table
+  get `agg_id = -1`.
+- **Which particles are segmented:** only detections centred inside aggregates of the table
+  passed in, and only on images that still have aggregates. Previously the filter used
+  `seg.binary`, which includes aggregates that `Aggs` later drops, so this is faster. Filtering
+  first (`pp.usamy(aggs[aggs.da > 50])`) is faster again but skips the dropped aggregates.
+- **Diameters** use `aggs.pixsizes`; they match the records' `dp_nm` when the pixel sizes are
+  the same.
+- The building blocks are public: `pp.assign_particles(aggs, particles)` (the particle table)
+  and `pp.summarize_particles(aggs, table, name='usamy', min_n=1)` (the columns).
+- `aggs.view(primaries='usamy')` reads `aggs.meta['usamy']`. A `SegResult` still works.
+- `pp.seg_usamy` remains the low-level step (images in, `SegResult` out), e.g. for
+  `tools.show(..., instances=...)` without an `Aggs`.
+- Tests: `tests/test_pp_usamy.py` (synthetic records and a fake segmenter; no models).
+
+**Removed flags** (the `atems.legacy` versions keep them):
+- `pp.seg_usamy(return_particles=...)` and `usamy_pp.segment(return_particles=...)`: particle
+  records are always returned in `.extra['particles']` (each mask is a small local crop).
+- `pp.seg_usamy(return_detections=...)` and `agg.seg_usamy(return_detections=...)`: they were
+  already ignored; detections are always in `.detections`. Passing them now raises a
+  `TypeError`.
+
+**One converter for per-image inputs:** `atems.utils.by_img_id` turns a `SegResult` with
+particles, a list per image or `{img_id: entry}` into `{img_id: entry}`. `pp.usamy`,
+`pp.assign_particles`, `Aggs.view` and `atems.view` all use it, so `primaries=` now also
+accepts `{img_id: entry}`.
+
+## 14. YOLO classes in the aggregate table
+
+The YOLO class of each aggregate used to be lost. `seg.labeled` held only instance numbers, and
+`Aggs` renumbers them, so the only route back was `aggs.match_detections(...)` (bounding-box IoU,
+approximate). The class now travels with the label:
+
+```python
+seg  = agg.seg_usamy(imgs, pixsizes, ...)
+aggs = agg.Aggs(seg, pixsizes, imgs, fns)
+aggs[['label', 'class_name', 'yolo_confidence']]
+aggs[aggs.class_name == 'aggregate']                # use the model's class names
+```
+
+- **`seg.extra['classes']`** (always, from `seg_usamy`): per image, `{label: {'class_id',
+  'class_name', 'yolo_confidence'}}` for each label in `seg.labeled`.
+- **New columns** `class_id`, `class_name`, `yolo_confidence`, appended after the usual ones
+  when `Aggs` is built from such a `SegResult`. Other inputs (binary masks, label images,
+  other `seg_*`) give the same table as before, without these columns.
+- **Records:** with `return_instances=True`, each record also has `label` (its value in
+  `seg.labeled`, 0 if its mask is empty).
+- `microsam.segment_usamy` numbers instances with a counter instead of `labeled.max() + 1`, which
+  could reuse a number after an instance was completely covered by a later one. Otherwise the
+  label images are unchanged. It has a new `return_classes=` flag.
+- `aggs.match_detections` still works, but it overwrites `class_name` (`None` where no box
+  matches), so it is no longer needed after `seg_usamy`.
+- Test: `test_aggs_yolo_classes` in `tests/test_pp_usamy.py`.
+
+## 15. `pp.hough_kook2`: `Pp_kook` column → `n_pp_kook`
+
+`hough_kook2` stored a dict per aggregate in an object column `Pp_kook` (circle centres, radii,
+`dp`, `dpm`, `dpg`, `sg`, `Np`). That broke the `Aggs` rule of scalar columns only, and the
+circles were also stored in `aggs.meta['kook']`.
+
+- **Removed:** the `Pp_kook` column.
+- **Added:** `n_pp_kook`, the number of circles centred inside each aggregate (the old `Np`).
+- **Unchanged:** `dp_kook` (the old `dpg`), `dp`, and `aggs.meta['kook']`.
+- **The old dict** for one aggregate is `pp.kook_stats(aggs, aa, *aggs.meta['kook'][img_id])`.
+- **`atems.legacy.pp.hough_kook2`** rebuilds `Pp_kook` from `meta['kook']`, so the old
+  scripts get the same column as before.
+- `dpm` (arithmetic mean) and `sg` are no longer columns. `sg` was `log(std(dp))`, not a
+  geometric standard deviation.
+- Test: `test_hough_kook2_scalar_columns` in `tests/test_viewer.py` (slow).

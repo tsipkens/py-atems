@@ -47,8 +47,10 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
 def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
     """Old behaviour: modifies Aggs in place; returns (Aggs, centers, radii) of the last image."""
     new = _pp.hough_kook2(Aggs, f_plot, opts, imgs_binary)
-    _write_back(Aggs, new, ['dp_kook', 'Pp_kook', 'dp'])
     circles = new.meta['kook']
+    new['Pp_kook'] = [_pp.kook_stats(new, aa, *circles[int(new.loc[aa, 'img_id'])])
+                      for aa in new.index]  # old per-aggregate dicts, rebuilt from meta
+    _write_back(Aggs, new, ['dp_kook', 'Pp_kook', 'dp'])
     centers, radii = circles[list(circles)[-1]] if circles else (None, None)
     return Aggs, centers, radii
 
@@ -59,8 +61,7 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *, return_particles=Fals
     Old return value: imgs_binary; (imgs_binary, particles) with
     return_particles; detections appended with return_detections.
     """
-    r = _pp.seg_usamy(imgs, pixsizes, imgs_detect_pp, return_particles=return_particles,
-                      **kwargs)
+    r = _pp.seg_usamy(imgs, pixsizes, imgs_detect_pp, **kwargs)
     out = [r.binary]
     if return_particles:
         out.append(r.extra['particles'])

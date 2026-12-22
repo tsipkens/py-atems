@@ -70,10 +70,9 @@ def _neighbor_counts(boxes, shape, opts):
 
 
 def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
-            segmenter=None, checkpoint=None, device=None, return_particles=False):
-    """Segment PP YOLO boxes, returning original-size union masks per image.
-
-    With return_particles=True also return per-image particle records. Each
+            segmenter=None, checkpoint=None, device=None):
+    """Segment PP YOLO boxes. Returns (binaries, particles): original-size union
+    masks per image and per-image particle records. Each
     accepted record stores a LOCAL mask plus crop_box=[x1,y1,x2,y2] so individual
     overlapping particles remain separate without storing a full image per PP.
     area_nm2 and dp_nm use nm/pixel calibration; absent/NaN scales yield NaN.
@@ -146,8 +145,7 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
                         record.update(status='accepted', mask=mask, area_px=area,
                                       area_nm2=area * scale ** 2, dp_px=diameter, dp_nm=diameter * scale)
                         union[y1:y2, x1:x2] |= mask
-            if return_particles:
-                records.append(record)
+            records.append(record)
             bar.update(1 / len(boxes))  # this candidate's share of the image
         bar.n = image_index  # image done (also images without candidates; no float drift)
         bar.refresh()
@@ -155,7 +153,7 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
         particles.append(records)
     bar.close()
     print('DONE.\n')
-    return (binaries, particles) if return_particles else binaries
+    return binaries, particles
 
 
 

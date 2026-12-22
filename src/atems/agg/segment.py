@@ -335,23 +335,27 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
                   with yolo_opts).
     Returns a SegResult with .binary, .labeled (one label per accepted
     instance; agg.Aggs uses it to keep touching instances separate),
-    .detections and, with return_instances=True, .extra['records'].
+    .detections, .extra['classes'] (per image, {label: {'class_id',
+    'class_name', 'yolo_confidence'}}; agg.Aggs adds these as columns) and,
+    with return_instances=True, .extra['records'].
 
     CHANGED: previously returned a tuple whose length and order depended on
-    return_instances/return_detections (that flag is no longer needed).
+    return_instances/return_detections. Detections are always returned, and
+    return_detections was removed.
     """
     from .. import detect
     if not isinstance(imgs, (list, tuple)):
         raise TypeError('imgs must be a list of images, e.g. [image].')
-    kwargs.pop('return_detections', None)  # detections are always returned now
     if imgs_detect is None:
         imgs_detect = detect.detect_usamy_seg(imgs, **(yolo_opts or {}))
 
     from . import microsam
-    result = microsam.segment_usamy(imgs, imgs_detect, pixsizes,
-                                    return_instances=return_instances, **kwargs)
-    extra = {'records': result[1]} if return_instances else {}
-    return SegResult(result[0], labeled=result[-1], detections=imgs_detect, extra=extra,
+    result = microsam.segment_usamy(imgs, imgs_detect, pixsizes, return_instances=return_instances,
+                                    return_classes=True, **kwargs)
+    extra = {'classes': result[-1]}
+    if return_instances:
+        extra['records'] = result[1]
+    return SegResult(result[0], labeled=result[-2], detections=imgs_detect, extra=extra,
                      method='usamy')
 
 
