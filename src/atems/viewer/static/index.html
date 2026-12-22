@@ -365,10 +365,14 @@ function ppFetch(it, m) {
   return { key, promise: ppCache.get(key) };
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+// atems.tools.colors.PALETTE (checked by tests/test_viewer.py). Primaries skip the first
+// colour (pink, used for aggregates), as tools.add_instances does.
+const LABEL_COLORS = ["#F0388C", "#1E90FF", "#2ECC71", "#A24DE8", "#FF7A2F",
+                      "#22C7D6", "#C0D640", "#3F4FC4", "#14A08A", "#D7263D"];
 function ppSVG(shapes) {
-  // One colour per particle (golden-angle hues), so neighbours separate.
+  // One colour per particle, cycling through the palette, so neighbours separate.
   return shapes.map((s, k) => {
-    const c = `hsl(${(k * 137.508) % 360} 85% 62%)`;
+    const c = LABEL_COLORS[1 + (k % (LABEL_COLORS.length - 1))];
     return s.d ? `<path d="${esc(s.d)}" fill="${c}" stroke="${c}" fill-rule="evenodd"/>`
                : `<circle cx="${+s.x}" cy="${+s.y}" r="${+s.r}" fill="${c}" stroke="${c}"/>`;
   }).join("");

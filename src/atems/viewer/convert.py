@@ -13,6 +13,8 @@ import threading
 import numpy as np
 from PIL import Image
 
+from ..tools.colors import PALETTE as LABEL_COLORS, PALETTE_RGB
+
 PREVIEW_WIDTH = 1000
 THUMB_WIDTH = 160
 JPEG_QUALITY = 85
@@ -99,26 +101,29 @@ def encode_image(a8, width):
 
 
 # -- masks -------------------------------------------------------------------
-def _palette(n=256):
-    """Index 0 transparent black; 1 = red (binary); others distinct hues."""
-    import colorsys
-    pal = np.zeros((n, 3), np.uint8)
-    pal[1] = (255, 40, 40)
-    for i in range(2, n):
-        hue = (i * 0.618033988749895) % 1.0
-        r, g, b = colorsys.hsv_to_rgb(hue, 0.85, 1.0)
-        pal[i] = (int(r * 255), int(g * 255), int(b * 255))
+N_INDEX = 250  # label indices 1..250; a multiple of len(LABEL_COLORS), so colours cycle evenly
+
+
+def _palette():
+    """Index 0 transparent black; index i >= 1 = LABEL_COLORS[(i - 1) % 10], so binary
+    masks (index 1) and label k get the same colours as in the static figures.
+    CHANGED: previously red for binary masks and 255 golden-ratio HSV hues."""
+    pal = np.zeros((256, 3), np.uint8)
+    for i in range(1, N_INDEX + 1):
+        pal[i] = PALETTE_RGB[(i - 1) % len(PALETTE_RGB)]
     return pal
 
 
 PALETTE = _palette()
+# Part of the mask cache keys (disk and browser), so a new palette is not served from old PNGs.
+PALETTE_TAG = hashlib.blake2b(PALETTE.tobytes(), digest_size=4).hexdigest()
 
 
 def mask_to_index(m):
     """Mask (bool, binary, or integer labels) -> uint8 index image, 0 = background.
 
     Binary masks map to 1 (single colour). Label images map label k to
-    1 + (k-1) % 255, so more than 255 labels cycle colours.
+    1 + (k-1) % N_INDEX, so more than N_INDEX labels cycle colours.
     """
     m = np.asarray(m)
     if m.ndim == 3:  # RGB(A) mask file: any non-zero channel is foreground
@@ -134,7 +139,7 @@ def mask_to_index(m):
     m = m.astype(np.int64)
     out = np.zeros(m.shape, np.uint8)
     fg = m > 0
-    out[fg] = (1 + (m[fg] - 1) % 255).astype(np.uint8)
+    out[fg] = (1 + (m[fg] - 1) % N_INDEX).astype(np.uint8)
     return out
 
 

@@ -8,11 +8,13 @@ model). For figures with editable vector annotations use ``tools.plot``.
 import numpy as np
 import cv2
 
+from .colors import PALETTE_RGB
+
 # Default overlay colours (RGB, 0-255).
-MASK_RGB = (255, 0, 128)
-# Matches tools.plot.PALETTE (Okabe-Ito subset). CHANGED: previously
+# PALETTE_RGB is tools.colors.PALETTE (same as tools.plot.PALETTE and the viewer).
+# CHANGED: previously an Okabe-Ito subset, before that
 # [(255,0,128), (30,144,255), (46,204,64), (162,89,255), (0,201,167), (255,94,58)].
-PALETTE_RGB = [(204, 121, 167), (0, 114, 178), (0, 158, 115), (213, 94, 0), (86, 180, 233)]
+MASK_RGB = PALETTE_RGB[0]  # binary masks (CHANGED: previously (255, 0, 128))
 
 
 def to_uint8(img, percentiles=(1, 99)):

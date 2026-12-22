@@ -114,7 +114,7 @@ class Dataset:
     def _refresh(self, i):
         self.keys_img[i] = cv.source_key(self.images[i], 'img')
         self.keys_mask[i] = None if self.masks[i] is None else \
-            cv.source_key(self.masks[i], 'mask')
+            cv.source_key(self.masks[i], 'mask' + cv.PALETTE_TAG)  # new colours -> new key
         self.shapes[i] = _shape_of(self.images[i])
 
     def update(self, i, image=None, mask=None):

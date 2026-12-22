@@ -4,6 +4,7 @@ tools: shared utilities for py-atems.
   tools.plot      static plotting (raster images + vector annotations);
                   for scrolling through many images see atems.view
   tools.image     raster helpers (normalisation, burned-in overlays)
+  tools.colors    the label palette, shared with the viewer
   tools.files     loading/saving images, pixel sizes and results
   tools.metrics   mask comparisons, pair correlation
   tools.progress  progress bar and status text

@@ -23,6 +23,29 @@ def _get(url, data=None):
         return r.headers.get('Content-Type'), r.read()
 
 
+def test_label_colours_match_static_figures():
+    """The viewer's mask palette and JS primaries use tools.PALETTE, like the static figures."""
+    import re
+    from matplotlib.colors import to_hex
+    from atems import tools
+    cv = atems_viewer.convert
+    assert tools.PALETTE == tools.colors.PALETTE and len(tools.PALETTE) == 10
+    assert [to_hex(np.array(c) / 255).upper() for c in tools.PALETTE_RGB] == tools.PALETTE
+    assert tools.MASK_COLOR == tools.PALETTE[0] and tools.MASK_RGB == tools.PALETTE_RGB[0]
+    # binary masks -> index 1 -> first colour; label k -> PALETTE[(k-1) % 10], cycling evenly
+    assert cv.N_INDEX % len(tools.PALETTE) == 0
+    labels = np.arange(0, 600).reshape(20, 30)
+    idx = cv.mask_to_index(labels)
+    k = labels[labels > 0]
+    assert (cv.PALETTE[idx[labels > 0]] == np.array(tools.PALETTE_RGB)[(k - 1) % 10]).all()
+    assert tuple(cv.PALETTE[cv.mask_to_index(np.eye(3, dtype=bool))[0, 0]]) == tools.PALETTE_RGB[0]
+    # same list in the front end
+    html = open(os.path.join(os.path.dirname(cv.__file__), 'static', 'index.html'),
+                encoding='utf-8').read()
+    js = re.search(r'const LABEL_COLORS = \[(.*?)\];', html, re.S).group(1)
+    assert re.findall(r'"(#[0-9A-Fa-f]{6})"', js) == tools.PALETTE
+
+
 @pytest.fixture(scope='module')
 def aggs(sample, ref_kmeans):
     imgs, pixsizes, fns = sample
@@ -110,7 +133,7 @@ def test_aggs_view_labels_and_subset(aggs, kw):
     try:
         a = np.asarray(Image.open(io.BytesIO(_get(v.url + 'mask/0?full=1')[1])))
         kept = set(big.df.label[big.df.img_id == 0])
-        assert set(np.unique(a)) - {0} == kept  # labels <= 255 map to themselves
+        assert set(np.unique(a)) - {0} == kept  # labels <= 250 map to themselves
         _get(v.url + 'flag', {'i': 0, 'flag': True})
         assert v.flagged_indices == [0]
     finally:

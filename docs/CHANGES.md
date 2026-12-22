@@ -118,7 +118,8 @@ one panel). `Browser.save` always re-renders at full resolution.
 Images stay grayscale; only the mask/label colours are configurable.
 - **Default palette:** a colourblind-safe Okabe–Ito subset (reddish purple, blue, bluish
   green, vermillion, sky blue). Orange, yellow and black are left out so labels don't clash
-  with the amber da and black Rg circles.
+  with the amber da and black Rg circles. Replaced by a brighter 10-colour palette shared
+  with the viewer (section 18); this subset is now `colors='okabe_ito_subset'`.
 - **Named palettes:** pass `colors=` to `tools.show`, `tools.draw`, `Aggs.show` or
   `Aggs.gallery`:
   - `'okabe_ito'`, `'tol_bright'`, `'tol_muted'`, `'legacy'` (the previous colours)
@@ -308,7 +309,7 @@ implementation. Compared with that old implementation:
   RGB channel. This is the same for grayscale images.
 - **Instance colours:** `tools.PALETTE` and `tools.PALETTE_RGB` now use the Okabe–Ito subset,
   so per-aggregate and per-particle colours differ from earlier figures. Use
-  `colors='legacy'` for the old ones.
+  `colors='legacy'` for the old ones. Changed again in section 18.
 
 ### microSAM (`agg/microsam.py`)
 `segment_usamy` returned instance label images whose **overlapping instances summed their
@@ -878,3 +879,32 @@ and only 38% was measured.
   plotting and table code skip them like other non-accepted records.
 - `microsam.merge_groups(masks, threshold)` returns the groups. It is used by
   `segment_usamy` and can be used on its own.
+
+---
+
+## 18. One label palette for figures and the viewer
+
+The static figures used a five-colour Okabe–Ito subset; the viewer used red for binary
+masks, 255 bright golden-ratio hues for labels and another set of hues for primaries. Both
+now use one 10-colour palette, defined once in `tools/colors.py`:
+
+| | | | | | | | | | |
+|---|---|---|---|---|---|---|---|---|---|
+| `#F0388C` pink | `#1E90FF` blue | `#2ECC71` green | `#A24DE8` violet | `#FF7A2F` orange | `#22C7D6` cyan | `#C0D640` lime | `#3F4FC4` indigo | `#14A08A` teal | `#D7263D` red |
+
+- **The colours** are brighter than Okabe–Ito but less neon than the old viewer hues. Every
+  pair differs by CIEDE2000 ≥ 17 (the Okabe–Ito subset had 15), consecutive labels by ≥ 18,
+  and every colour by ≥ 20 from the black Rg, amber da and white dp annotations. With 10
+  colours the palette is not fully colourblind-safe: with deuteranopia, blue/violet and
+  pink/teal look alike. `colors='okabe_ito'` remains for that.
+- **Figures change colour.** `tools.PALETTE` and `tools.PALETTE_RGB` hold the new colours.
+  Binary masks use the first one: `tools.MASK_COLOR` is `'#F0388C'` (was `(1, 0, 0.5)`),
+  `tools.MASK_RGB` is `(240, 56, 140)` (was `(255, 0, 128)`). The previous palette is
+  `colors='okabe_ito_subset'`.
+- **The viewer** colours label `k` with `PALETTE[(k - 1) % 10]`, as the figures do (index
+  images now cycle over 250 labels, not 255, so the colours stay in step), binary masks pink
+  and primaries with the palette after its first colour, as `tools.add_instances` does. The
+  mask cache keys include a hash of the palette, so masks cached with the old colours are
+  not reused.
+- `tests/test_viewer.py` checks that the Python palette, the viewer's PNG palette and the
+  list in `static/index.html` agree.

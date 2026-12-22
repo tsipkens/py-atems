@@ -34,27 +34,26 @@ from scipy import ndimage
 
 from ..utils import as_list, per_image
 from .image import nice_length, scale_label
+from .colors import PALETTE
 
 # ---------------------------------------------------------------------------
 # Style
 # ---------------------------------------------------------------------------
-MASK_COLOR = (1.0, 0.0, 0.5)  # default binary-mask colour (pink, as before)
-INSTANCE_MASK_COLOR = 'k'     # aggregate outline when instances (e.g. primaries) are overlaid
+# Default label colours (PALETTE) are defined in tools.colors, shared with the viewer.
+MASK_COLOR = PALETTE[0]    # binary masks (CHANGED: previously '#FF0080', a brighter pink)
+INSTANCE_MASK_COLOR = 'k'  # aggregate outline when instances (e.g. primaries) are overlaid
 
-# Named categorical palettes (all colourblind-safe except 'legacy').
+# Named categorical palettes (colourblind-safe except 'legacy').
 OKABE_ITO = ['#E69F00', '#56B4E9', '#009E73', '#F0E442', '#0072B2', '#D55E00', '#CC79A7',
              '#000000']
 PALETTES = {
     'okabe_ito': OKABE_ITO,
+    'okabe_ito_subset': ['#CC79A7', '#0072B2', '#009E73', '#D55E00', '#56B4E9'],  # previous default
     'tol_bright': ['#4477AA', '#EE6677', '#228833', '#CCBB44', '#66CCEE', '#AA3377', '#BBBBBB'],
     'tol_muted': ['#CC6677', '#332288', '#DDCC77', '#117733', '#88CCEE', '#882255', '#44AA99',
                   '#999933', '#AA4499'],
     'legacy': ['#ff0080', '#1e90ff', '#2ecc40', '#a259ff', '#00c9a7', '#ff5e3a'],
 }
-# Default per-instance colours: Okabe-Ito without black, yellow and orange,
-# which would clash with the black Rg and amber da annotations.
-# CHANGED: previously the 'legacy' palette.
-PALETTE = ['#CC79A7', '#0072B2', '#009E73', '#D55E00', '#56B4E9']
 ANNOT = dict(Rg='k', da='#ffc400', dp='w', encl='0.55', centroid='k')
 
 # Settings shared by every grid plot; change with set_plot_defaults(...).
@@ -84,7 +83,7 @@ def palette(colors=None, n=8):
     Resolve a categorical palette to a list of colours.
 
     None                -> PALETTE
-    'okabe_ito', 'tol_bright', 'tol_muted', 'legacy'
+    'okabe_ito', 'okabe_ito_subset', 'tol_bright', 'tol_muted', 'legacy'
     'glasbey'           -> many distinct colours (needs the optional colorcet
                            package; falls back to 'tab20')
     a matplotlib colormap name ('tab10', 'Set2', 'viridis', ...) -> its colours
