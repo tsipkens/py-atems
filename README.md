@@ -52,7 +52,7 @@ plt.show()
   local web viewer. Call `viewer.show()` to embed it in a notebook, or open `viewer.url`.
   It is keyboard driven (`←/→`, `f` flag, `m` mask, `o` outline, `s` scale bar, `?` help), with zoom and pan.
   It handles hundreds of large images, and flags are saved to `flags.json`.
-  `aggs.view(primaries='kook')` (after `pp.hough_kook2`, or a uSAMY `SegResult`) adds a
+  `aggs.view(primaries='kook')` (after `pp.hough_kook2`; also `'hough_simple'`, `'usamy'`) adds a
   toggle (`p`) to shade the primary particles instead of the aggregates.
 - **Figures:** `tools.show` / `aggs.show` / `aggs.gallery` draw one static matplotlib
   figure of up to 20 panels, with vector annotations, for detailed and saved plots.
@@ -75,6 +75,52 @@ globals().update(ws)                            # or restore the variable names
   version. For results to keep long term or share, also export the table with
   `aggs.df.to_csv('out/aggs.csv')` (or `aggs.to_excel(...)`).
 - `aggs.save('out/aggs.pkl.gz')` / `agg.Aggs.load(...)` save and load a single `Aggs`.
+- `aggs.save_dir('out/run1')` / `agg.Aggs.load_dir('out/run1')` save an `Aggs` as a folder
+  of portable files (CSV tables, PNG labels; no pickle). Loading is lazy: images are read
+  when used. See *Data structures* below.
+
+### Data structures
+
+```
+images (list) ──seg_*──► SegResult ──Aggs(seg, pixsizes, imgs, fnames)──► Aggs ──pp.*──► Aggs
+                         .labeled  .binary              (linked tables)        (new columns,
+                         .instances .info .detections                           primaries)
+```
+
+**`SegResult`** is returned by every `agg.seg_*`. It holds per-image instance label images
+(`.labeled`) and masks (`.binary`; either one is derived from the other when used),
+`.instances` (one row per instance: `img_id`, `label`, box, area, plus the method's
+`.info` columns such as the YOLO class) and `.detections` (YOLO boxes).
+
+**`Aggs`** is a set of tables linked by stable keys, plus one label image per image:
+
+| Table | One row per | Key | Links |
+|---|---|---|---|
+| `aggs.images` | image | `image_id` (file stem) | index `img_id` = position in `aggs.labels` / `aggs.imgs` |
+| `aggs.df` | aggregate | (`image_id`, `label`) | mask = `aggs.labels[img_id] == label` |
+| `aggs.primaries` | primary particle (all methods) | (`image_id`, `pp_id`) | `label` = aggregate under its centre (0 = none); `det_id` = its YOLO box |
+| `aggs.detections` | YOLO box | (`image_id`, `det_id`) | `kind`: `'aggregate'` or `'primary'` |
+
+Mapping between them:
+
+- `aggs.img_id_of(image_id)` gives the position of an image. `aggs.mask(i)` and
+  `aggs.crop(i)` give the mask and image crop of aggregate `i` (index of `aggs.df`).
+- `aggs.particles('usamy', cols=['da'])` joins the particles to their aggregates (adds the
+  aggregate `id` and chosen columns). `pp.summarize_primaries` turns that join into
+  per-aggregate columns (`dp_<method>`, `dp_std_<method>`, `n_pp_<method>`).
+- `aggs.primary_shapes('kook')` gives the particles per image as circles or masks, for
+  `aggs.view(primaries=...)` and `tools.show(..., instances=...)`.
+- `aggs.add_image_columns(tools.load_dm_meta(fd))` adds imaging settings to
+  `aggs.images`; `aggs.df.join(aggs.images[['voltage_kV']], on='img_id')` brings them to
+  the aggregates.
+- Filtering (`aggs[aggs.da > 50]`, `.query`, `.sort`) returns a new `Aggs` with a smaller
+  `df`. It shares the images, labels and other tables; joins and views use only the kept
+  aggregates. `agg.Aggs.concat([a, b], keys=['run1', 'run2'])` combines runs.
+- `pp.*` methods return a new `Aggs` and never change their input.
+
+Images can be plain lists or a `LazyList` (read on access: `load_imgs(..., lazy=True)`,
+`load_dm(..., lazy=True)`, `Aggs.load_dir`). `aggs.meta` holds results that are not tables
+(e.g. the `pp.edm_sbs` curve).
 
 See [docs/CHANGES.md](docs/CHANGES.md) for the plotting and `Aggs` overhaul, speed-ups and
 changes in computed values relative to earlier versions. Older scripts written for
