@@ -74,6 +74,13 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
     (masks, a SegResult or an Aggs) to segment only PP detections centered
     inside the aggregates.
 
+    opts : dict of usamy_pp.PPOptions (window size, padding, filters). By
+    default each particle is segmented in its own 128 px window, centred on
+    it (one SAM encoder pass per particle, ~0.9 s on a 4 GB GPU). With
+    opts={'shared_windows': True}, nearby particles share one window (~5x
+    faster; particle dp ~1 % larger on average, CHANGES section 20); use it for
+    exploratory runs and don't mix results with and without it.
+
     Returns a SegResult: .binary (union of particle masks per image),
     .detections (the detections actually segmented) and .extra['particles']
     (per-image lists of particle records with diameters).
@@ -141,7 +148,9 @@ def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
                  kind 'primary'), a list per img_id or {img_id: det}.
     min_n      : minimum particles per aggregate for dp_usamy.
     **seg_opts : passed to pp.seg_usamy (yolo_opts, device, checkpoint, opts,
-                 segmenter), e.g. **config.USAMY_PP.
+                 segmenter), e.g. **config.USAMY_PP. opts={'shared_windows':
+                 True} is ~5x faster but changes the masks slightly (see
+                 pp.seg_usamy).
 
     Without particles, only detections centred inside aggregates of this
     table are segmented, so filtering aggs first (aggs[aggs.da > 50]) saves

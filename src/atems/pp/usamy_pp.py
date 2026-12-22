@@ -119,6 +119,8 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
     area_nm2 and dp_nm use nm/pixel calibration; absent/NaN scales yield NaN.
     Original detection_index connects every record (including rejects) to YOLO.
     No box merging, parent-aggregate assignment or aggregate averaging is done.
+    SAM windows: one per particle by default; with opts.shared_windows, nearby
+    particles share one (crop_box is then the shared window), see _windows.
     """
     opts = _options(opts)
     if not isinstance(imgs, (list, tuple)) or len(imgs_detect_pp) != len(imgs):
