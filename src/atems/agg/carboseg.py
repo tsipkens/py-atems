@@ -10,7 +10,7 @@ import onnxruntime as ort
 
 from PIL import Image
 
-from ..tools import tqdm2 as tqdm
+from ..tools import tqdm2 as tqdm, textdone
 from ..paths import model_path
 
 from concurrent.futures import ThreadPoolExecutor
@@ -177,7 +177,7 @@ class Classifier:
                 bar_format="{l_bar}{bar:15}{r_bar}{bar:-15b}"
             ))
 
-        print("DONE.\n")
+        textdone()
         return predictions
 
     @staticmethod

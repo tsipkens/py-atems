@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .tools import tqdm2 as tqdm
+from .tools import tqdm2 as tqdm, textdone
 from .paths import model_path
 
 __all__ = ["detect_yolo", "detect_usamy_seg", "detect_usamy_pp", "Detector", "MODEL_FILES"]
@@ -222,7 +222,7 @@ class Detector:
         print("Performing YOLO detection:")
         detections = [self.detect_image(img)
                       for img in tqdm(imgs, bar_format="{l_bar}{bar:15}{r_bar}{bar:-15b}")]
-        print("DONE.\n")
+        textdone()
         return detections
 
 

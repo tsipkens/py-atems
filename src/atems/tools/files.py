@@ -118,7 +118,7 @@ def load_imgs(fd=None, n=None, detect=False, lazy=False):
 
     with ThreadPoolExecutor() as ex:
         raw = list(tqdm2(ex.map(_read_gray, fns), total=len(fns)))
-    print('Images loaded.\n')
+    textdone()
 
     if not detect:
         return ImageSet(raw, np.full(len(raw), np.nan), fns)
@@ -136,7 +136,6 @@ def load_imgs(fd=None, n=None, detect=False, lazy=False):
             for img in Imgs:
                 img['cropped'], img['pixsize'] = img['raw'], np.nan
 
-    print('Image import complete.\n')
     return ImageSet([i['cropped'] for i in Imgs],
                     np.array([i.get('pixsize', np.nan) for i in Imgs], dtype=float), fns)
 
@@ -185,9 +184,9 @@ def detect_footer_scale(Imgs):
 
     if any(np.isnan([i['pixsize'] for i in Imgs])):
         print('\033[93mWarning: One or more footers or scales not found. The cropped image '
-              'is the raw image. Assign pixel size manually if needed.\033[0m')
+              'is the raw image. Assign pixel size manually if needed.\033[0m\n')
     else:
-        print('Footer found for all images.\n')
+        textdone()
     return Imgs
 
 
@@ -235,7 +234,7 @@ def load_dm(fd, n=None, to_scale=True, lazy=False):
             continue
         pixsizes.append(pixsize)
         loaded.append(filename)
-    print('\n')
+    textdone()
     _warn_skipped(skipped)  # after the bar, so it is not split
     if lazy:
         paths = [os.path.join(fd, f) for f in loaded]
@@ -559,7 +558,7 @@ def write_images(fd, imgs, pixsizes=None, fnames=None, prefix=''):
     for ii in tqdm2(range(len(imgs))):
         img = imgs[ii] if pixsizes is None else overlay_scale(imgs[ii], pixsizes[ii])
         Image.fromarray(img).save(fnames[ii])
-    print('\n')
+    textdone()
 
 
 def write_binary(fd, imgs, imgs_binary, pixsizes=None, ext='svg', **kwargs):
@@ -577,6 +576,7 @@ def write_binary(fd, imgs, imgs_binary, pixsizes=None, ext='svg', **kwargs):
     for ii in tqdm2(range(len(imgs))):
         b.save(os.path.join(fd, f'{ii:03d}.{ext}'), items=[ii])
     plt.close(b.fig)
+    textdone()
 
 
 def write_yolo_detections(fd, imgs, detections, fnames=None):
@@ -591,7 +591,8 @@ def write_yolo_detections(fd, imgs, detections, fnames=None):
     for ii in tqdm2(range(len(imgs))):
         name = f'{ii:03d}_yolo.png' if fnames is None else Path(fnames[ii]).stem + '_yolo.png'
         Image.fromarray(draw_yolo_detections(imgs[ii], detections[ii])).save(out / name)
-    print(f'YOLO images saved to: {out.resolve()}\n')
+    print(f'YOLO images saved to: {out.resolve()}')
+    textdone()
 
 
 def dm32img(fd, n=None, ext='png'):
@@ -600,3 +601,4 @@ def dm32img(fd, n=None, ext='png'):
     print('Writing images:')
     for img, fn in zip(tqdm2(imgs), fns):
         cv2.imwrite(os.path.join(fd, f'{fn}.{ext}'), img)
+    textdone()

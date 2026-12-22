@@ -11,7 +11,7 @@ from ..agg.microsam import (
     MicroSAM, _rgb, _detections, square_window, local_box, pad_box, box_area,
 )
 from ..paths import model_path
-from ..tools.progress import tqdm2 as tqdm
+from ..tools.progress import tqdm2 as tqdm, textdone
 
 DEFAULT_CHECKPOINT = model_path("MicroSAM-pp", "PyTorch", "MSAM_PP_V1.weights.pt")  # from convert_checkpoint
 
@@ -152,7 +152,7 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
         binaries.append(union)
         particles.append(records)
     bar.close()
-    print('DONE.\n')
+    textdone()
     return binaries, particles
 
 

@@ -48,7 +48,7 @@ import cv2
 
 from .. import tools
 from ..utils import as_list, per_image, by_img_id, concat_lists
-from ..tools.progress import tqdm2 as tqdm
+from ..tools.progress import tqdm2 as tqdm, textdone
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
 from .result import SegResult
 from . import tables as tb
@@ -216,7 +216,7 @@ class Aggs(LegacyAggsMixin):
                 res.update({c: vals[c].to_numpy() for c in info_cols})
             rows.append(pd.DataFrame(res))
         if verbose:
-            print('DONE.\n')  # as the other stages (YOLO, uSAM, ...)
+            textdone()
 
         columns = COLUMNS + info_cols
         df = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=columns[1:])

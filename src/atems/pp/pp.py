@@ -22,7 +22,7 @@ from skimage.feature import canny
 from skimage.transform import hough_circle, hough_circle_peaks
 
 from .. import tools
-from ..tools.progress import tqdm2 as tqdm
+from ..tools.progress import tqdm2 as tqdm, textdone
 from ..paths import CONFIG_DIR
 from ..utils import as_list, by_img_id
 from ..agg.result import SegResult
@@ -373,7 +373,7 @@ def pcm(Aggs, imgs_binary=None, f_plot=False, f_backup=False, opts=None):
 
     Aggs['dp_pcm'] = dp_pcm
     Aggs['dp'] = dp_pcm
-    print('\n')
+    textdone()
     return Aggs
 
 
@@ -436,7 +436,7 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
         Aggs.meta['edm_sbs'] = curve
     else:  # legacy DataFrame
         Aggs.attrs['edm_sbs'] = curve
-    print('\n')
+    textdone()
     return Aggs
 
 
@@ -477,7 +477,7 @@ def hough_simple(Aggs, f_plot=False, opts=None):
             b = Aggs.show_agg(aa, pad=pad)
             tools.add_circles(b.axes[0], cx + ox, cy + oy, radii, color='r', lw=0.8)
 
-    print('\n')
+    textdone()
     Aggs._set_primaries('hough_simple', circles={
         i: (np.asarray(c, dtype=int).reshape(-1, 2), np.asarray(r)) for i, (c, r) in circles.items()})
     return summarize_primaries(Aggs, 'hough_simple')
@@ -530,7 +530,7 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
             tools.draw(ax, Aggs.image(img_id), pixsize=pixsize)
             tools.add_circles(ax, cx, cy, radii, color='r', lw=0.8)
 
-    print('\n')
+    textdone()
     Aggs._set_primaries('kook', circles=circles)
     Aggs = summarize_primaries(Aggs, 'kook', stat='gmean')
     Aggs['dp'] = Aggs['dp_kook']

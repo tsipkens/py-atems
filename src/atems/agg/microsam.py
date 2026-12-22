@@ -9,7 +9,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from ..tools import tqdm2 as tqdm
+from ..tools import tqdm2 as tqdm, textdone
 from ..paths import model_path
 from ..utils import crop_mask
 
@@ -432,7 +432,7 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
                 crop, crop_box = crop_mask(mask)
                 image_records.append(dict(row, mask=crop, crop_box=crop_box, **extras))
         records.append(image_records)
-    print("DONE.\n")
+    textdone()
     return labels, rows, (records if return_instances else None)
 
 
