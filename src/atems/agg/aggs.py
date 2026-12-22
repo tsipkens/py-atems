@@ -792,21 +792,25 @@ class Aggs(LegacyAggsMixin):
         with gzip.open(fname, 'rb') as f:
             return pickle.load(f)
 
-    def save_dir(self, path, images=False):
+    def save_dir(self, path, images=False, image_dir=None):
         """
         Save as a folder of portable files: CSV tables, PNG label images and
         npz particle masks (see agg.store). Source images are referenced by
-        path; images=True copies them into the folder too.
+        their path relative to a common image root; images=True copies them
+        into the folder too. image_dir: folder the fnames are relative to
+        (needed for load_dm results, whose fnames are names only).
         """
         from .store import save_dir
-        save_dir(self, path, images)
+        save_dir(self, path, images, image_dir)
 
     @classmethod
     def load_dir(cls, path, lazy=True, image_dir=None):
         """
         Load a folder written by save_dir. lazy=True reads label and source
         images on first use (a few are cached). Source images come from the
-        folder, else their original paths, else image_dir.
+        folder, else from the saved image root (found relative to this folder,
+        then by absolute path); image_dir replaces that root, e.g. for images
+        moved to another folder.
         """
         from .store import load_dir
         return load_dir(cls, path, lazy, image_dir)

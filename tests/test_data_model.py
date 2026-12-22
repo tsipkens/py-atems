@@ -206,3 +206,31 @@ def test_save_load_dir(tmp_path):
     np.testing.assert_array_equal(c.imgs[0], a.imgs[0])
     d = agg.Aggs.load_dir(str(tmp_path / 'proj'))   # source gone, not copied
     assert d.imgs is None and len(d) == 2
+
+
+def test_load_dir_finds_moved_images(tmp_path):
+    import shutil
+    import cv2
+    share = tmp_path / 'share'                       # e.g. a shared Dropbox folder
+    for k, sub in enumerate(['run1', 'run2']):       # images in two subfolders
+        (share / 'data' / sub).mkdir(parents=True)
+        cv2.imwrite(str(share / 'data' / sub / 'S01.png'), np.full((60, 60), 10 * k + 1, np.uint8))
+    a = two_images([str(share / 'data' / s / 'S01.png') for s in ('run1', 'run2')])
+    a.save_dir(str(share / 'out' / 'proj'))
+    first = lambda b: [int(b.imgs[i][0, 0]) for i in range(2)]
+
+    shutil.move(str(share), str(tmp_path / 'moved'))  # whole tree moves (or another user)
+    assert first(agg.Aggs.load_dir(str(tmp_path / 'moved' / 'out' / 'proj'))) == [1, 11]
+
+    shutil.copytree(tmp_path / 'moved' / 'out' / 'proj', tmp_path / 'alone')  # project only
+    assert agg.Aggs.load_dir(str(tmp_path / 'alone')).imgs is None
+    b = agg.Aggs.load_dir(str(tmp_path / 'alone'), image_dir=str(tmp_path / 'moved' / 'data'))
+    assert first(b) == [1, 11]                        # image_dir replaces the root
+
+    flat = tmp_path / 'flat'                          # load_dm-style: names only + image_dir
+    flat.mkdir()
+    cv2.imwrite(str(flat / 'x.png'), np.full((60, 60), 7, np.uint8))
+    cv2.imwrite(str(flat / 'y.png'), np.full((60, 60), 8, np.uint8))
+    c = two_images(['x.png', 'y.png'])
+    c.save_dir(str(tmp_path / 'p2'), image_dir=str(flat))
+    assert first(agg.Aggs.load_dir(str(tmp_path / 'p2'))) == [7, 8]

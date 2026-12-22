@@ -1,8 +1,10 @@
 """
 Aggs as a folder of portable files (Aggs.save_dir / Aggs.load_dir):
 
-    manifest.json     format version, atems version, time, aggs.meta (JSON)
-    images.csv        aggs.images, plus 'path' (absolute source path, if found)
+    manifest.json     format version, atems version, time, aggs.meta (JSON) and
+                      image_root (common folder of the source images: absolute
+                      and relative to this folder)
+    images.csv        aggs.images, plus 'path' (source path relative to image_root)
     aggregates.csv    aggs.df
     primaries.csv     aggs.primaries
     detections.csv    aggs.detections
@@ -12,6 +14,12 @@ Aggs as a folder of portable files (Aggs.save_dir / Aggs.load_dir):
 
 Files are numbered by img_id (= row of images.csv); rows link by image_id.
 Loading is lazy by default: label and source images are read on access.
+
+Source images are found under the first root that has all of them: image_dir
+(if given), image_root relative to the project folder (still valid when both
+move together, or on another computer with the same layout, e.g. a shared
+Dropbox), then the absolute image_root. Under a root, a file is looked up by
+its relative path, then by its name alone (a flat folder of the images).
 """
 
 import json
@@ -67,17 +75,66 @@ def _unjson(x):
     return [_unjson(v) for v in x] if isinstance(x, list) else x
 
 
-def save_dir(aggs, path, images=False):
-    """Write aggs to folder `path` (see module doc). images=True also copies the source images."""
+def _relpath(p, start):
+    """Relative path with '/' separators, or None (e.g. on another drive)."""
+    try:
+        return os.path.relpath(p, start).replace(os.sep, '/')
+    except ValueError:
+        return None
+
+
+def _image_root(fnames, image_dir, path):
+    """Source files -> (paths relative to their common folder, root manifest entry)."""
+    def locate(f):  # image_dir/fname, fname as given, image_dir/<name>
+        tries = [_find(image_dir, str(f))] if image_dir else []
+        tries.append(str(f) if os.path.exists(str(f)) else None)
+        return next((os.path.abspath(p) for p in tries if p), None)
+    src = [locate(f) if f else None for f in fnames]
+    found = [os.path.dirname(p) for p in src if p]
+    try:
+        root = os.path.commonpath(found) if found else None
+    except ValueError:  # different drives: keep absolute paths
+        root = None
+    rel = [p if root is None or p is None else _relpath(p, root) for p in src]
+    entry = {'abs': root, 'rel': root and _relpath(root, os.path.abspath(path))}
+    return rel, entry
+
+
+def _find(root, rel):
+    """File under root by relative path, else by name alone; None if absent."""
+    for p in (os.path.join(root, rel), os.path.join(root, os.path.basename(rel))):
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _source_paths(path, rels, root, image_dir):
+    """Absolute source paths under the first root that has all files, else None."""
+    roots = [image_dir, root.get('rel') and os.path.join(path, root['rel']), root.get('abs'), '']
+    for r in (r for r in roots if r is not None):
+        found = [_find(r, p) for p in rels]
+        if all(found):
+            return found
+    return None
+
+
+def save_dir(aggs, path, images=False, image_dir=None):
+    """
+    Write aggs to folder `path` (see module doc). images=True also copies the
+    source images. image_dir: folder the fnames are relative to (e.g. the
+    folder given to load_dm, whose fnames are names only).
+    """
     from .. import __version__
     for sub in ('labels', 'pp_masks') + (('images',) if images else ()):
         os.makedirs(os.path.join(path, sub), exist_ok=True)
     n = len(aggs.labels)
-    src = [os.path.abspath(str(f)) if f and os.path.exists(str(f)) else None
-           for f in aggs.fnames]
+    rel, root = _image_root(aggs.fnames, image_dir, path)
+    if n and not images and None in rel:
+        print(f'{sum(r is None for r in rel)} source images not found; pass image_dir= '
+              'or images=True to keep them.')
     for name, fn in TABLES.items():
         t = getattr(aggs, name)
-        t = t.assign(path=src) if name == 'images' else t
+        t = t.assign(path=rel) if name == 'images' else t
         t.to_csv(os.path.join(path, fn), index=False)
     for i in range(n):
         _write_array(os.path.join(path, 'labels', f'{i:05d}'), np.asarray(aggs.labels[i]))
@@ -89,7 +146,7 @@ def save_dir(aggs, path, images=False):
             np.savez_compressed(os.path.join(path, 'pp_masks', f'{aggs.img_id_of(image_id):05d}'),
                                 ids=np.array(list(masks)), **arrays)
     manifest = {'format': FORMAT, 'atems': __version__, 'n_images': n,
-                'images_saved': bool(images and aggs.imgs is not None),
+                'images_saved': bool(images and aggs.imgs is not None), 'image_root': root,
                 'saved': datetime.now().isoformat(timespec='seconds'), 'meta': _json(aggs.meta)}
     with open(os.path.join(path, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=1)
@@ -113,8 +170,8 @@ def load_dir(cls, path, lazy=True, image_dir=None):
     """
     Read a folder written by save_dir. Label and source images are read on
     access if lazy (cached LRU), else now. Source images come from the folder
-    (images=True), else from images.path, else from image_dir/<fname>; None
-    if not found.
+    (images=True), else from the source files (see module doc; image_dir
+    overrides the saved root); aggs.imgs is None if they are not found.
     """
     with open(os.path.join(path, 'manifest.json')) as f:
         man = json.load(f)
@@ -123,9 +180,8 @@ def load_dir(cls, path, lazy=True, image_dir=None):
     n = man['n_images']
     images = _read_table(path, TABLES['images']).rename_axis('img_id')
     shapes = list(zip(images['height'], images['width']))
-    paths = list(images.pop('path')) if 'path' in images else [None] * n
-    if image_dir is not None:
-        paths = [os.path.join(image_dir, os.path.basename(str(f))) for f in images['fname']]
+    rels = list(images.pop('path')) if 'path' in images else [np.nan] * n
+    rels = [os.path.basename(str(f)) if pd.isna(r) else r for r, f in zip(rels, images['fname'])]
 
     def lst(func, items, cache):
         return lazy_map(func, items, cache) if lazy else [func(x) for x in items]
@@ -141,10 +197,12 @@ def load_dir(cls, path, lazy=True, image_dir=None):
     if man.get('images_saved'):
         new.imgs = lst(_read_pair, [(os.path.join(path, 'images', f'{i:05d}'), s)
                                     for i, s in enumerate(shapes)], 4)
-    elif all(p and os.path.exists(str(p)) for p in paths):
-        new.imgs = lst(_read_source, list(zip(paths, shapes)), 4)
     elif n:
-        print(f'{path}: source images not found; aggs.imgs is None (pass image_dir=).')
+        paths = _source_paths(path, rels, man.get('image_root') or {}, image_dir)
+        if paths:
+            new.imgs = lst(_read_source, list(zip(paths, shapes)), 4)
+        else:
+            print(f'{path}: source images not found; aggs.imgs is None (pass image_dir=).')
     new.pp_masks = {}
     for i in range(n):
         fn = os.path.join(path, 'pp_masks', f'{i:05d}.npz')
