@@ -107,6 +107,23 @@
   /* aggregates: black, and a bit stronger than the slider so it reads under the primaries */
   #layer.ppmode #outline { filter: brightness(0); opacity: calc(var(--ooutline) * 1.5); }
   #layer.nomask #pp { display: none; }
+  /* per-aggregate circles (da, dp, Rg), colours as tools.ANNOT; width ~1.6 screen px (--cw) */
+  #circ { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible;
+    pointer-events: none; display: none; }
+  #layer.circ #circ { display: block; }
+  #circ circle { fill: none; stroke-width: var(--cw, 1.6px); }
+  #circ .da { stroke: #FFC400; }
+  #circ .dp { stroke: #000000; }
+  #circ .Rg { stroke: #000000; stroke-width: calc(var(--cw, 1.6px) * 0.7);
+    stroke-dasharray: calc(var(--cw, 1.6px) * 4) calc(var(--cw, 1.6px) * 2.5); }
+  #legend { position: absolute; left: 12px; top: 12px; display: flex; gap: 14px; padding: 4px 12px;
+    border-radius: 99px; background: color-mix(in srgb, var(--bg) 80%, transparent);
+    border: var(--stroke) solid var(--line); font-size: 12px; color: var(--muted); pointer-events: none; }
+  #legend span { display: inline-flex; align-items: center; gap: 6px; }
+  #legend i { display: inline-block; width: 18px; border-top: 2px solid; }
+  #legend .da i { border-color: #FFC400; }
+  #legend .dp i { border-color: #000000; box-shadow: 0 0 0 1px #9AA4B5; }
+  #legend .Rg i { border-top: 2px dashed #000; box-shadow: 0 0 0 1px #9AA4B5; }
   #scalebar { position: absolute; left: 16px; bottom: 14px; color: #fff; font-size: 16px;
     font-weight: 600; text-align: center; pointer-events: none;
     text-shadow: 0 0 3px #000, 0 0 2px #000; }       /* faint halo: legible if over the image */
@@ -156,6 +173,7 @@
       <label class="chip"><input type="checkbox" id="showmask" checked> Mask <kbd>m</kbd></label>
       <label class="slider">Fill <input type="range" id="opacity" min="0" max="1" step="0.05" value="0.2"></label>
       <label class="slider">Outline <kbd>o</kbd> <input type="range" id="ooutline" min="0" max="1" step="0.05" value="0.6"></label>
+      <label class="chip" id="circchip" title="Circles on each aggregate: da amber, dp black, Rg black dashed (c)" hidden><input type="checkbox" id="showcirc" checked> Circles <kbd>c</kbd></label>
     </div>
     <div class="group" id="ppgroup" hidden>
       <div class="seg" id="shade" title="Shade aggregates or primary particles (p)">
@@ -174,7 +192,8 @@
     </div>
   </header>
   <div id="view">
-    <div id="layer"><img id="base" alt=""><img id="mask" alt=""><img id="outline" alt=""><svg id="pp" preserveAspectRatio="none"></svg></div>
+    <div id="layer"><img id="base" alt=""><img id="mask" alt=""><img id="outline" alt=""><svg id="pp" preserveAspectRatio="none"></svg><svg id="circ" preserveAspectRatio="none"></svg></div>
+    <div id="legend" hidden></div>
     <div id="scalebar" class="hidden"><div class="bar"></div><span></span></div>
     <div id="status"></div>
     <div id="help">
@@ -186,6 +205,7 @@
       <kbd>m</kbd> toggle mask (fill + outline), <kbd>[</kbd>/<kbd>]</kbd> fill opacity<br>
       <kbd>o</kbd> toggle outline (slider sets its opacity)<br>
       <kbd>p</kbd> shade aggregates / primary particles, <kbd>Shift</kbd>+<kbd>P</kbd> next method<br>
+      <kbd>c</kbd> toggle circles on aggregates (da, dp, Rg)<br>
       <kbd>s</kbd> toggle scale bar<br>
       wheel / <kbd>+</kbd>/<kbd>-</kbd> zoom, drag to pan, <kbd>0</kbd> or double-click to fit<br>
       <kbd>l</kbd> lock view (keep zoom/pan between images)<br>
@@ -209,6 +229,9 @@ const keep = new Map();                     // prefetch Image objects (prevents 
 let ppMode = false, ppMethod = null, ppMethods = [];
 const ppCache = new Map();                  // "method|i|mv" -> Promise of shapes
 const ppDone = new Map();                   // same key -> shapes, once loaded
+let showCirc = true;
+const circCache = new Map();                // i -> Promise of circle records
+const circDone = new Map();                 // i -> records, once loaded
 
 const imgURL = (it, q = "") => `/img/${it.i}?v=${it.v}${q}`;
 const maskURL = (it, q = "") => `/mask/${it.i}?v=${it.mv}${q}`;
@@ -218,8 +241,9 @@ const outlineURL = (it, q = "") => `/outline/${it.i}?v=${it.mv}${q}`;
 async function loadIndex() {
   const r = await fetch("/index");
   items = await r.json();
-  ppCache.clear(); ppDone.clear();
+  ppCache.clear(); ppDone.clear(); circCache.clear(); circDone.clear();
   setupPP();
+  $("circchip").hidden = !items.some((it) => it.circ);
   buildStrip();
   const h = parseInt(location.hash.slice(1));
   go(Number.isFinite(h) ? h : cur, true);
@@ -265,6 +289,7 @@ function go(i, force = false) {
   updateFlagUI();
   updateScale();
   drawPP();
+  drawCirc();
   for (const [k, el] of [...strip.children].entries()) el.classList.toggle("cur", k === i);
   centerThumb(i);
   maybeLoadFull();
@@ -286,6 +311,7 @@ function prefetch(i) {
     want.add(imgURL(it));
     if (it.has_mask) { want.add(maskURL(it)); want.add(outlineURL(it)); }
     if (ppMode && it.pp.includes(ppMethod)) ppFetch(it, ppMethod);
+    if (showCirc && it.circ) circFetch(it);
   }
   for (const u of want) if (!keep.has(u)) { const im = new Image(); im.src = u; keep.set(u, im); }
   for (const u of keep.keys()) if (!want.has(u)) keep.delete(u);   // browser cache keeps bytes
@@ -407,10 +433,53 @@ function setMethod(m) {
   if (ppMode) prefetch(cur);
 }
 
+// ---------- per-aggregate circles (da, dp, Rg; as aggs.show) ----------
+const CIRC_ORDER = ["Rg", "da", "dp"];      // drawing order (dp on top), as Aggs._annotate
+const CIRC_LABEL = { da: "d<sub>a</sub>", dp: "d<sub>p</sub>", Rg: "R<sub>g</sub>" };
+function circFetch(it) {
+  if (!circCache.has(it.i)) {
+    circCache.set(it.i, fetch(`/circ/${it.i}`)
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then((c) => { circDone.set(it.i, c); return c; })
+      .catch((e) => { circCache.delete(it.i); status("circles not loaded: " + e); return []; }));
+  }
+  return circCache.get(it.i);
+}
+function circSVG(recs) {
+  let out = "";
+  for (const k of CIRC_ORDER)
+    for (const c of recs)
+      if (c[k] > 0) out += `<circle class="${k}" cx="${+c.x}" cy="${+c.y}" r="${+c[k]}"/>`;
+  return out;
+}
+function drawCirc() {
+  const svg = $("circ"), leg = $("legend"), it = items[cur];
+  layer.classList.toggle("circ", showCirc);
+  if (!it || !showCirc || !it.circ) { svg.innerHTML = ""; leg.hidden = true; return; }
+  svg.setAttribute("viewBox", `0 0 ${it.w} ${it.h}`);
+  const i = cur;
+  const show = (recs) => {
+    if (cur !== i || !showCirc) return;
+    svg.innerHTML = circSVG(recs);
+    const keys = CIRC_ORDER.filter((k) => recs.some((c) => c[k] > 0));
+    leg.innerHTML = keys.map((k) => `<span class="${k}"><i></i>${CIRC_LABEL[k]}</span>`).join("");
+    leg.hidden = !keys.length;
+  };
+  if (circDone.has(i)) return show(circDone.get(i));
+  svg.innerHTML = "";
+  circFetch(it).then(show);
+}
+function setCirc(on) {
+  showCirc = on; $("showcirc").checked = on;
+  drawCirc();
+  if (on) prefetch(cur);
+}
+
 // ---------- zoom / pan ----------
 function apply() {
   layer.style.transform = `translate(${vs.tx}px, ${vs.ty}px) scale(${vs.s})`;
   document.documentElement.style.setProperty("--ppw", (1.5 / vs.s).toFixed(4) + "px");
+  document.documentElement.style.setProperty("--cw", (1.6 / vs.s).toFixed(4) + "px");
   layer.classList.toggle("pixelated", vs.s >= 2);
   updateScale();
   status(`${Math.round(vs.s * 100)}%${fullLoaded ? " · full res" : ""}`);
@@ -497,6 +566,7 @@ function status(msg) {
 $("showmask").onchange = (e) => setMask(e.target.checked);
 $("opacity").oninput = (e) => setOpacity(+e.target.value);
 $("ooutline").oninput = (e) => setOutline(+e.target.value);
+$("showcirc").onchange = (e) => setCirc(e.target.checked);
 $("lockview").onchange = (e) => { locked = e.target.checked; };
 for (const b of $("shade").querySelectorAll("button")) b.onclick = () => setShade(b.dataset.pp === "1");
 $("ppmethod").onchange = (e) => { setMethod(e.target.value); e.target.blur(); };
@@ -522,6 +592,7 @@ document.addEventListener("keydown", (e) => {
     if (!ppMode) setShade(true);
     status(ppMethod);
   }
+  else if (k === "c") setCirc(!showCirc);
   else if (k === "s") { showScale = !showScale; updateScale(); }
   else if (k === "[") setOpacity(opacity - 0.1);
   else if (k === "]") setOpacity(opacity + 0.1);

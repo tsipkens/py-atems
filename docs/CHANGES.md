@@ -927,6 +927,8 @@ to pixels).
 - `atems.view(..., circles=)` takes one list per image of records `{x, y, da, dp, Rg}`
   (pixels; keys optional). They come from the new endpoint `GET /circ/{i}`, and `/index`
   has a `circ` flag per image.
+- **dp circles are black** (were white) in the static figures too: `tools.ANNOT['dp']` is
+  `'k'` (was `'w'`). Rg is also black but dashed and thinner.
 
 ---
 
@@ -965,5 +967,3 @@ about 0.9 s per particle on a GTX 1650 Ti.
   Batches of 4 or more run out of memory.
 - `working/compare_shared_windows.py` (gitignored) repeats the comparison for a workspace
   that has `aggs` and `seg_pp`.
-- **dp circles are black** (were white) in the static figures too: `tools.ANNOT['dp']` is
-  `'k'` (was `'w'`). Rg is also black but dashed and thinner.

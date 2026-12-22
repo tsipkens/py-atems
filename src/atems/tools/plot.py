@@ -54,7 +54,7 @@ PALETTES = {
                   '#999933', '#AA4499'],
     'legacy': ['#ff0080', '#1e90ff', '#2ecc40', '#a259ff', '#00c9a7', '#ff5e3a'],
 }
-ANNOT = dict(Rg='k', da='#ffc400', dp='w', encl='0.55', centroid='k')
+ANNOT = dict(Rg='k', da='#ffc400', dp='k', encl='0.55', centroid='k')
 
 # Settings shared by every grid plot; change with set_plot_defaults(...).
 #   max_panels : most panels in one figure (tools.show, Aggs.show/gallery).

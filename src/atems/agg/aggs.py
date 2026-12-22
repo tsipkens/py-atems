@@ -676,7 +676,7 @@ class Aggs(LegacyAggsMixin):
                             title_cols=('da', 'Rg', f'dp_{dp_type}' if dp_type else 'dp'),
                             **kwargs)
 
-    def view(self, img_ids=None, primaries=None, **kwargs):
+    def view(self, img_ids=None, primaries=None, circles=('da', 'dp'), dp_type='', **kwargs):
         """
         Scroll through the images in the browser viewer (atems.viewer), with
         each image's aggregates as a colour-per-aggregate mask and a scale bar.
@@ -694,6 +694,11 @@ class Aggs(LegacyAggsMixin):
                      list per img_id          (centers, radii), uSAMY records or labels
                      (or {img_id: ...})
                    Only particles centred inside an aggregate of this table are shown.
+        circles  : circles drawn on each aggregate (Circles toggle, key c), any of
+                   'da' (amber), 'dp' (black), 'Rg' (black, dashed), as in
+                   aggs.show(); None or () for none. dp is skipped if the column
+                   is missing (run a pp method first).
+        dp_type  : use column 'dp_<type>' for the dp circle (e.g. 'pcm').
         Images are named by aggs.images.image_id (also in flags.json).
         **kwargs : passed to atems.viewer.view (flags_path, port, open_browser, ...).
 
@@ -731,11 +736,31 @@ class Aggs(LegacyAggsMixin):
                 return lab
             return np.where(np.isin(lab, kept), lab, 0).astype(lab.dtype)
 
+        circ = None
+        if circles:
+            circles = [circles] if isinstance(circles, str) else list(circles)
+            bad = set(circles) - {'da', 'dp', 'Rg'}
+            if bad:
+                raise ValueError(f"circles: unknown {sorted(bad)}; use 'da', 'dp', 'Rg'.")
+            dp_col = f'dp_{dp_type}' if dp_type else 'dp'
+            pix = self.df.pixsize.astype(float)
+            radius = {'da': self.df.da.astype(float) / 2 / pix,
+                      'Rg': self.df.Rg.astype(float) / pix}  # same radii as _annotate
+            if dp_col in self.df.columns:
+                radius['dp'] = self.df[dp_col].astype(float) / 2 / pix
+            cols = {k: radius[k].values for k in circles if k in radius}
+            by_img = {}
+            for j, (k, x, y) in enumerate(zip(self.df.img_id.values, self.df.cx.values,
+                                              self.df.cy.values)):
+                by_img.setdefault(int(k), []).append(
+                    {'x': x, 'y': y, **{c: v[j] for c, v in cols.items()}})
+            circ = [by_img.get(i, []) for i in ids]
+
         names = [self.images['image_id'][i] for i in ids]
         return view([self.image(i) for i in ids], [mask(i) for i in ids],
                     pixsizes=[self.pixsizes[i] for i in ids], names=names, ids=ids,
                     flags_dir=_common_dir([self.fnames[i] for i in ids]),
-                    primaries=primaries, **kwargs)
+                    primaries=primaries, circles=circ, **kwargs)
 
     def to_napari(self, viewer=None):
         """

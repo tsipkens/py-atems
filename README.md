@@ -53,7 +53,9 @@ plt.show()
   It is keyboard driven (`←/→`, `f` flag, `m` mask, `o` outline, `s` scale bar, `?` help), with zoom and pan.
   It handles hundreds of large images, and flags are saved to `flags.json`.
   `aggs.view(primaries='kook')` (after `pp.hough_kook2`; also `'hough_simple'`, `'usamy'`) adds a
-  toggle (`p`) to shade the primary particles instead of the aggregates.
+  toggle (`p`) to shade the primary particles instead of the aggregates. `aggs.view()` also
+  draws the da and dp circles on each aggregate, as `aggs.show()` does (`c` toggles them;
+  `circles=('da', 'dp', 'Rg')`, `dp_type='pcm'`).
 - **Figures:** `tools.show` / `aggs.show` / `aggs.gallery` draw one static matplotlib
   figure of up to 20 panels, with vector annotations, for detailed and saved plots.
 

@@ -10,7 +10,9 @@ Endpoints
     GET  /outline/{i}      mask outlines, same colours; ?full=1 full resolution
     GET  /pp/{i}?m=name    primary particles of method `name` as JSON shapes
                            [{x, y, r} | {d}, a] in full-res pixels (see primaries.py)
-    POST /flag            {"i": 3, "flag": true}  -> persisted to flags.json
+    GET  /circ/{i}         per-aggregate circles [{x, y, da, dp, Rg}] (radii in full-res
+                           pixels; keys optional), drawn like the static aggs.show()
+    POST /flag           {"i": 3, "flag": true}  -> persisted to flags.json
     POST /hello, /ping, /bye   page open / alive / closed (body: page id); for Viewer.wait()
 """
 import json
@@ -66,17 +68,54 @@ def _shape_of(src):
     return int(s[0]), int(s[1])
 
 
+CIRCLE_KEYS = ('da', 'dp', 'Rg')   # radii the page knows how to draw (see index.html)
+
+
+def _normalize_circles(circles, n):
+    """
+    circles: None, or one entry per image: None or a list of records
+    {x, y, da/dp/Rg: radius} in full-res pixels, with pixel centres at
+    integer coordinates (as in aggs.df cx/cy). Returns JSON-ready lists with
+    centres moved to +0.5 (SVG pixel centres) and non-finite radii dropped.
+    """
+    if circles is None:
+        return [None] * n
+    circles = list(circles)
+    if len(circles) != n:
+        raise ValueError(f'{n} images but {len(circles)} circle lists.')
+    out = []
+    for recs in circles:
+        if recs is None:
+            out.append(None)
+            continue
+        keep = []
+        for r in recs:
+            x, y = float(r['x']), float(r['y'])
+            if not (np.isfinite(x) and np.isfinite(y)):
+                continue
+            rec = {'x': round(x + 0.5, 2), 'y': round(y + 0.5, 2)}
+            for k in CIRCLE_KEYS:
+                v = r.get(k)
+                if v is not None and np.isfinite(v) and v > 0:
+                    rec[k] = round(float(v), 2)
+            if len(rec) > 2:
+                keep.append(rec)
+        out.append(keep)
+    return out
+
+
 class Dataset:
     """Image/mask sources, cache keys and flags (thread-safe)."""
 
     def __init__(self, images, masks=None, names=None, pixsizes=None, ids=None,
                  flags_path='flags.json', cache_dir=None, preview_width=cv.PREVIEW_WIDTH,
-                 workers=None, primaries=None):
+                 workers=None, primaries=None, circles=None):
         images = list(images)
         n = len(images)
         if n == 0:
             raise ValueError('No images to view.')
         self.primaries = ppx.normalize(primaries, n)   # {name: per-image input}
+        self.circles = _normalize_circles(circles, n)  # per image: list of records or None
         self._pp_cache = {}                             # (name, i, mask key) -> JSON bytes
         masks = [None] * n if masks is None else list(masks)
         if len(masks) != n:
@@ -203,8 +242,8 @@ class Dataset:
         return [{'i': i, 'name': x, 'h': self.shapes[i][0], 'w': self.shapes[i][1],
                  'pixsize': self.pixsizes[i], 'v': self.keys_img[i][:12],
                  'mv': (self.keys_mask[i] or '')[:12], 'has_mask': self.masks[i] is not None,
-                 'flag': bool(self._flags.get(x)),
-                 'pp': [k for k, v in self.primaries.items() if v[i] is not None]}
+                 'flag': bool(self._flags.get(x)), 'circ': bool(self.circles[i]),
+                 'pp':[k for k, v in self.primaries.items() if v[i] is not None]}
                 for i, x in enumerate(self.names)]
 
 
@@ -314,6 +353,12 @@ class _Handler(BaseHTTPRequestHandler):
                     if name not in self.ds.primaries:
                         return self._json({'error': f'no primaries {name!r}'}, 404)
                     self._send(200, self.ds.pp_json(name, i), 'application/json', 'no-cache')
+                return
+            m = re.fullmatch(r'/circ/(\d+)', url.path)
+            if m:
+                i = self._index_arg(m)
+                if i is not None:
+                    self._json(self.ds.circles[i] or [])
                 return
             self._json({'error': 'not found'}, 404)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -471,7 +516,7 @@ def _common_dir(paths):
 
 def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=None,
          flags_dir=None, port=8765, cache_dir=None, preview_width=cv.PREVIEW_WIDTH,
-         open_browser=False, prewarm=True, primaries=None):
+         open_browser=False, prewarm=True, primaries=None, circles=None):
     """
     Browse images (+ masks) in a local web viewer, served from a background thread.
 
@@ -496,11 +541,16 @@ def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=
                switch between methods. Only particles centred inside a mask
                region are shown. With an Aggs, also 'kook' / 'hough_simple' /
                'usamy'.
+    circles  : per-aggregate circles (Circles toggle, key c), one list per image
+               of records {x, y, da, dp, Rg} (centre and radii in pixels; keys
+               optional): da amber, dp black, Rg black dashed, as in aggs.show().
+               With an Aggs: the columns to draw, default ('da', 'dp').
     """
     if hasattr(images, 'labels') and hasattr(images, 'df'):  # Aggs
+        kw = {} if circles is None else {'circles': circles}
         return images.view(flags_path=flags_path, port=port, cache_dir=cache_dir,
                            preview_width=preview_width, open_browser=open_browser,
-                           prewarm=prewarm, primaries=primaries)
+                           prewarm=prewarm, primaries=primaries, **kw)
     if hasattr(images, '_fields') and 'pixsizes' in images._fields:  # ImageSet
         pixsizes = images.pixsizes if pixsizes is None else pixsizes
         names = images.fnames if names is None else names
@@ -521,7 +571,7 @@ def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=
 
     t0 = time.time()
     ds = Dataset(images, masks, names, pixsizes, ids, flags_path, cache_dir, preview_width,
-                 primaries=primaries)
+                 primaries=primaries, circles=circles)
     token = os.urandom(8).hex()
     presence = Presence()
     handler = type('Handler', (_Handler,), {'ds': ds, 'token': token, 'presence': presence})

@@ -140,6 +140,42 @@ def test_aggs_view_labels_and_subset(aggs, kw):
         v.stop()
 
 
+def test_aggs_view_circles(aggs, kw):
+    """da / dp / Rg circles per aggregate, radii in pixels as in Aggs._annotate."""
+    sub = aggs.assign(dp_pcm=aggs.da / 4)
+    v = sub.view(circles=('da', 'dp', 'Rg'), dp_type='pcm', **kw)
+    try:
+        idx = json.loads(_get(v.url + 'index')[1])
+        rows = sub.df[sub.df.img_id == 0]
+        assert idx[0]['circ'] == (len(rows) > 0)
+        c = json.loads(_get(v.url + 'circ/0')[1])
+        assert len(c) == len(rows)
+        r = rows.iloc[0]
+        assert c[0]['x'] == pytest.approx(r.cx + 0.5, abs=0.01)
+        assert c[0]['y'] == pytest.approx(r.cy + 0.5, abs=0.01)
+        assert c[0]['da'] == pytest.approx(r.da / 2 / r.pixsize, abs=0.01)
+        assert c[0]['dp'] == pytest.approx(r.dp_pcm / 2 / r.pixsize, abs=0.01)
+        assert c[0]['Rg'] == pytest.approx(r.Rg / r.pixsize, abs=0.01)
+    finally:
+        v.stop()
+
+    # default: da only when there is no dp column; circles=None turns them off
+    v = aggs.view(img_ids=[0], **kw)
+    try:
+        c = json.loads(_get(v.url + 'circ/0')[1])
+        assert c and all(set(x) == {'x', 'y', 'da'} for x in c)
+    finally:
+        v.stop()
+    v = aggs.view(img_ids=[0], circles=None, **kw)
+    try:
+        assert json.loads(_get(v.url + 'index')[1])[0]['circ'] is False
+        assert json.loads(_get(v.url + 'circ/0')[1]) == []
+    finally:
+        v.stop()
+    with pytest.raises(ValueError):
+        aggs.view(circles=('foo',), **kw)
+
+
 @pytest.mark.parametrize('method', ['close', 'exit'])
 def test_close_exit_alias_stop(aggs, kw, method):
     v = aggs.view(img_ids=[0], **kw)

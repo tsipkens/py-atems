@@ -18,6 +18,10 @@ SegResult, or {'Hough': 'kook', 'uSAMY': seg_pp}) adds a Shade toggle (p):
 primaries are shaded instead of the aggregates, whose outline turns black.
 See primaries.py for the accepted inputs.
 
+Circles: aggs.view() draws the da (amber) and dp (black) circles on each
+aggregate, as aggs.show() does; c toggles them. aggs.view(circles=('da', 'dp',
+'Rg'), dp_type='pcm') picks the circles and the dp column; circles=None for none.
+
 It is for fast inspection. For detailed, saveable figures with vector
 annotations use tools.show / aggs.show / aggs.gallery.
 

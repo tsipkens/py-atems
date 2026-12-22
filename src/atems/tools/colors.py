@@ -5,7 +5,7 @@ viewer (masks and primaries). No dependencies, so every module can import it.
 
 # Bright but not neon: pink, blue, green, violet, orange, cyan, lime, indigo, teal, red.
 # Every pair differs by CIEDE2000 >= 17, neighbours in the cycle by >= 18, and every
-# colour by >= 20 from the black Rg, amber da and white dp annotations. Not fully
+# colour by >= 20 from the black Rg and dp and the amber da annotations. Not fully
 # colourblind-safe (no 10-colour set is); use colors='okabe_ito' for that.
 # CHANGED: previously an Okabe-Ito subset (now 'okabe_ito_subset'), before that 'legacy';
 # the viewer used 255 golden-ratio hues.
