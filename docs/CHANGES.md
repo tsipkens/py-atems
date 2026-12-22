@@ -827,10 +827,21 @@ positions, so rows stay matched after filtering, concatenating, saving and loadi
   `images=True`. Files are numbered by `img_id`. CSV is used because pyarrow is not
   installed. The tables open in any tool, and nothing is unpickled. A 73-image uSAMY case is
   1 MB and loads in under 1 s.
-  - Source images come from the folder, else from their original paths (`images.path`),
-    else from `image_dir/<fname>` (needed for `load_dm` results, whose fnames are names
-    only). They are cropped to the label size, so footers cut by `detect=True` stay cut.
-    DM files are scaled as in `load_dm`.
+  - Source images are not copied by default. `images.path` stores each one relative to
+    their common folder (the image root). `manifest.json` records that root twice:
+    as an absolute path, and relative to the project folder.
+  - On load, images are searched under the first root that has all of them:
+    1. `load_dir(..., image_dir=)`;
+    2. the root relative to the project folder (still valid if the project and data move
+       together, or for another user with the same layout, e.g. a shared Dropbox);
+    3. the absolute root.
+
+    Under a root, a file is looked up by its relative path, then by its name alone, so a
+    flat folder of the images also works.
+  - `save_dir(..., image_dir=)` tells it where the files are when the fnames are bare
+    names (e.g. from `load_dm`).
+  - Images read from source are cropped to the label size, so footers cut by
+    `detect=True` stay cut. DM files are scaled as in `load_dm`.
   - `aggs.save` / `save_workspace` (pickle) are unchanged.
 - **Lazy loading:** `Aggs.load_dir` (default), `tools.load_imgs(..., lazy=True)` and
   `tools.load_dm(..., lazy=True)` return images as a `utils.LazyList`. A `LazyList` reads
