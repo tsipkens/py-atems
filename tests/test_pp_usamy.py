@@ -1,4 +1,4 @@
-"""pp.usamy / pp.assign_particles / pp.summarize_particles on synthetic data (no models)."""
+"""pp.usamy / aggs.primaries / pp.summarize_primaries on synthetic data (no models)."""
 
 import json
 
@@ -41,52 +41,50 @@ def area(rad):
     return int((np.hypot(*np.mgrid[-rad:rad + 1, -rad:rad + 1]) <= rad).sum())
 
 
-def test_assign_particles(aggs):
-    t = pp.assign_particles(aggs, records())
-    assert list(t.columns) == pp.pp.PARTICLE_COLUMNS
-    assert t[['img_id', 'record', 'label']].values.tolist() == \
-        [[0, 0, 1], [0, 1, 1], [0, 2, 2], [0, 3, 0], [1, 0, 2]]
-    ids = {(i, l): a for a, i, l in zip(aggs.df.index, aggs.df.img_id, aggs.df.label)}
-    assert t.agg_id.tolist() == [ids[0, 1], ids[0, 1], ids[0, 2], -1, ids[1, 2]]
-    assert (t.cx[0], t.cy[0]) == (20, 20)
-    assert t.area_px[1] == area(6)
+def test_usamy_primaries_table(aggs):
+    out = pp.usamy(aggs, records())
+    t = out.primaries
+    assert aggs.primaries.empty and not out.pp_masks.keys() - {'a', 'b'}
+    assert t[['image_id', 'pp_id', 'label']].values.tolist() == [
+        ['a', 'usamy:0', 1], ['a', 'usamy:1', 1], ['a', 'usamy:2', 2], ['a', 'usamy:3', 0],
+        ['b', 'usamy:0', 2]]                       # rejected records skipped, ids kept
+    assert (t.cx[0], t.cy[0]) == (20, 20) and t.area_px[1] == area(6)
     assert np.isclose(t.dp[1], 2 * np.sqrt(area(6) / np.pi) * PIX)
-    assert np.isclose(t.area[1], area(6) * PIX ** 2)
+    assert np.array_equal(out.pp_masks['a']['usamy:1'], records()[0][1]['mask'])
     # the same from a SegResult or {img_id: records}
     seg = SegResult([None, None], extra={'particles': records()})
-    assert pp.assign_particles(aggs, seg).equals(t)
-    assert pp.assign_particles(aggs, dict(enumerate(records()))).equals(t)
-    # an aggregate missing from a filtered table -> agg_id -1, label kept
-    sub = aggs[aggs.df.label != 1]
-    ts = pp.assign_particles(sub, records())
-    assert ts.label.tolist() == t.label.tolist()
-    assert ts.agg_id.tolist()[:2] == [-1, -1]
+    assert pp.usamy(aggs, seg).primaries.equals(t)
+    assert pp.usamy(aggs, dict(enumerate(records()))).primaries.equals(t)
+    # particles(): joined to the aggregates of this table only
+    p = out.particles('usamy', cols=['da'])
+    ids = {(i, l): a for a, i, l in zip(aggs.df.index, aggs.df.image_id, aggs.df.label)}
+    assert p.id.tolist() == [ids['a', 1], ids['a', 1], ids['a', 2], ids['b', 2]]
+    assert 'da' in p and out[out.df.label != 1].particles().pp_id.tolist() == \
+        ['usamy:2', 'usamy:0']
     with pytest.raises(ValueError, match='2 images'):
-        pp.assign_particles(aggs, records()[:1])
-    assert pp.assign_particles(aggs, [[], []]).empty
+        pp.usamy(aggs, records()[:1])
+    assert pp.usamy(aggs, [[], []]).primaries.empty
 
 
-def test_summarize_particles(aggs):
-    t = pp.assign_particles(aggs, records())
-    s = pp.summarize_particles(aggs, t)
+def test_summarize_primaries(aggs):
+    s = pp.usamy(aggs, records())
     d4, d6 = (2 * np.sqrt(area(r) / np.pi) * PIX for r in (4, 6))
     a1 = s.df[(s.df.img_id == 0) & (s.df.label == 1)].iloc[0]
     assert a1.n_pp_usamy == 2 and np.isclose(a1.dp_usamy, (d4 + d6) / 2)
     assert np.isclose(a1.dp_std_usamy, np.std([d4, d6], ddof=1))
     assert s.n_pp_usamy.tolist() == [2, 1, 0, 1]
     assert np.isnan(s.dp_usamy.iloc[2]) and 'dp_usamy' not in aggs.df
-    s2 = pp.summarize_particles(s, t, min_n=2)  # re-running replaces the columns
+    s2 = pp.summarize_primaries(s, 'usamy', min_n=2)  # re-running replaces the columns
     assert s2.dp_usamy.notna().tolist() == [True, False, False, False]
     assert list(s2.df.columns).count('n_pp_usamy') == 1
+    g = pp.summarize_primaries(s, 'usamy', stat='gmean')
+    assert np.isclose(g.df.dp_usamy.iloc[0], np.sqrt(d4 * d6))
 
 
 def test_usamy_from_particles(aggs):
     seg = SegResult([None, None], detections=[{'boxes': []}, {'boxes': []}],
                     extra={'particles': records()}, method='usamy_pp')
     out = pp.usamy(aggs, seg)
-    assert {'usamy', 'usamy_particles', 'usamy_detections'} <= set(out.meta)
-    assert 'usamy' not in aggs.meta
-    assert out.meta['usamy'][0] is seg.extra['particles'][0]
     assert out.dp.equals(out.dp_usamy) and out.n_pp_usamy.tolist() == [2, 1, 0, 1]
     with pytest.raises(TypeError, match='device'):
         pp.usamy(aggs, seg, device='cpu')
@@ -132,22 +130,24 @@ def test_usamy_segments_inside_table(aggs):
             det([[66, 66, 74, 74]])]
     kw = dict(detections=dets, segmenter=FakeSegmenter(), opts={'min_neighbors': 0})
     out = pp.usamy(aggs, **kw)
-    t = out.meta['usamy_particles']
-    assert t[['img_id', 'label']].values.tolist() == [[0, 1], [0, 2], [1, 2]]
+    t = out.primaries
+    assert t[['image_id', 'label']].values.tolist() == [['a', 1], ['a', 2], ['b', 2]]
     assert (t.area_px == 64).all() and out.n_pp_usamy.tolist() == [1, 1, 0, 1]
-    assert set(out.meta['usamy_detections']) == {0, 1}
+    d = out.detections
+    assert d[['image_id', 'det_id']].values.tolist() == [  # background box 2 dropped
+        ['a', 'primary:0'], ['a', 'primary:1'], ['b', 'primary:0']]
+    assert t.det_id.tolist() == d.det_id.tolist()          # particle -> its YOLO box
 
     # filtered table: only agg 2 of image 0 is segmented, image 1 is skipped
     sub = aggs[(aggs.df.img_id == 0) & (aggs.df.label == 2)]
     out = pp.usamy(sub, **kw)
-    assert set(out.meta['usamy']) == {0}
-    t = out.meta['usamy_particles']
-    assert t[['img_id', 'label']].values.tolist() == [[0, 2]]
+    t = out.primaries
+    assert t[['image_id', 'label', 'det_id']].values.tolist() == [['a', 2, 'primary:1']]
 
-    # reusing the stored detections skips YOLO
-    out2 = pp.usamy(sub, detections=out.meta['usamy_detections'],
+    # reusing the stored detections (table) skips YOLO; ids stay the same
+    out2 = pp.usamy(sub, detections=out.detections,
                     segmenter=FakeSegmenter(), opts={'min_neighbors': 0})
-    assert out2.meta['usamy_particles'].equals(t)
+    assert out2.primaries.equals(t) and out2.detections.equals(out.detections)
 
     no_imgs = aggs.copy()
     no_imgs.imgs = None

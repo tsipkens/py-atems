@@ -3,6 +3,7 @@
 import threading
 from collections import OrderedDict
 from collections.abc import Sequence
+from functools import partial
 
 import numpy as np
 
@@ -47,6 +48,19 @@ class LazyList(Sequence):
 
     def __repr__(self):
         return f'LazyList({self.n} items, loaded on access)'
+
+
+def _chained(lists, offsets, i):
+    k = int(np.searchsorted(offsets, i, side='right')) - 1
+    return lists[k][i - offsets[k]]
+
+
+def concat_lists(lists):
+    """Join lists end to end; a LazyList if any of them is lazy (nothing is loaded)."""
+    if not any(isinstance(x, LazyList) for x in lists):
+        return [v for x in lists for v in x]
+    offsets = np.cumsum([0] + [len(x) for x in lists[:-1]])
+    return LazyList(partial(_chained, list(lists), offsets), sum(len(x) for x in lists), cache=0)
 
 
 def as_list(x):

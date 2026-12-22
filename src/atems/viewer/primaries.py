@@ -3,9 +3,9 @@ Primary particles as vector shapes for the viewer (drawn as SVG in the page).
 
 Accepted per-image inputs (all in full-resolution image pixels):
     (centers, radii)        Hough circles, centers as (row, col)
-                            (pp.hough_kook2 / pp.hough_simple -> aggs.meta[...])
-    {'centers', 'radii'}    the same as a dict (e.g. pp.kook_stats / legacy Pp_kook)
-    [record, ...]           uSAMY particle records (pp.usamy -> aggs.meta['usamy'],
+                            (aggs.primary_shapes('kook' / 'hough_simple'))
+    {'centers', 'radii'}    the same as a dict (e.g. legacy Pp_kook)
+    [record, ...]           uSAMY particle records (aggs.primary_shapes('usamy'),
                             or pp.seg_usamy(...).extra['particles'][i]):
                             local 'mask' + 'crop_box' [x1, y1, x2, y2]; only
                             status 'accepted' records are drawn. They may overlap.

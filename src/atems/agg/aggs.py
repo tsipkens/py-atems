@@ -1,20 +1,28 @@
 """
-Aggs: a lightweight table of aggregates plus the images they came from.
+Aggs: linked tables of aggregates, images and primary particles, plus the
+label images (see agg.tables and the README section 'Data structures').
 
 Data model
 ----------
-    aggs.df        pandas DataFrame, one row per aggregate, scalar columns only.
-                   Index = aggregate id. Every row knows its image (img_id)
-                   and its integer label in that image's label image (label).
-    aggs.labels    list of integer label images (0 = background), one per image.
-    aggs.imgs      list of the source images (or None).
-    aggs.pixsizes  nm/pixel per image; aggs.fnames: file names per image.
+    aggs.images      one row per image (img_id = position): image_id (stable
+                     key), fname, pixsize, height, width, status ('ok' or why
+                     the image was rejected).
+    aggs.df          one row per aggregate, scalar columns only. Index =
+                     aggregate id; key (image_id, label); img_id = position.
+    aggs.primaries   one row per primary particle, all methods (pp.*); key
+                     (image_id, pp_id); label = aggregate under its centre.
+    aggs.detections  one row per YOLO box; key (image_id, det_id).
+    aggs.labels      integer label images (0 = background), one per image.
+    aggs.imgs        source images (or None); a list or a LazyList.
+    aggs.pp_masks    {image_id: {pp_id: mask}} for mask-shaped primaries.
+    aggs.meta        results that are not tables (e.g. the pp.edm_sbs curve).
 
 A mask is recovered exactly as labels[img_id] == label (within the bounding
 box), so no per-aggregate masks are stored and touching instances stay
 separate. Filtering (aggs[aggs.da > 50], aggs.query(...), aggs.sort(...))
-returns a new Aggs that shares the image data. pp methods (pp.pcm, ...)
-return a new Aggs with added columns; aggs.meta holds non-tabular results.
+returns a new Aggs with the same images, primaries and detections; joins
+(aggs.particles(), aggs.view(primaries=...)) use only the aggregates kept.
+pp methods (pp.pcm, ...) return a new Aggs with added columns.
 
 Browsing and plotting
 ---------------------
@@ -39,14 +47,15 @@ import pandas as pd
 import cv2
 
 from .. import tools
-from ..utils import as_list, per_image, by_img_id
+from ..utils import as_list, per_image, by_img_id, concat_lists
 from ..tools.progress import tqdm2 as tqdm
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
 from .result import SegResult
+from . import tables as tb
 from ..legacy._aggs_methods import LegacyAggsMixin
 
 # Columns in display order (others, e.g. dp_pcm, are appended).
-COLUMNS = ['id', 'img_id', 'label', 'fname', 'pixsize', 'num_pixels', 'area', 'da', 'Rg',
+COLUMNS = ['id', 'img_id', 'image_id', 'label', 'fname', 'pixsize', 'num_pixels', 'area', 'da', 'Rg',
            'cx', 'cy', 'r0', 'c0', 'r1', 'c1', 'height', 'width', 'major_axis_length',
            'minor_axis_length', 'aspect_ratio', 'eccentricity', 'solidity',
            'feret_diameter_max', 'perimeter', 'circularity', 'encl_cx', 'encl_cy',
@@ -142,61 +151,66 @@ class Aggs(LegacyAggsMixin):
     """
 
     def __init__(self, imgs_binary=None, pixsizes=1.0, imgs=None, fnames=None, *,
-                 imgs_labeled=None, remove_edge_aggs=False, maxagg=50, min_size=10,
-                 max_coverage=0.25, max_edge_frac=0.2, verbose=True):
+                 imgs_labeled=None, image_ids=None, remove_edge_aggs=False, maxagg=50,
+                 min_size=10, max_coverage=0.25, max_edge_frac=0.2, verbose=True):
         """
         Parameters
         ----------
         imgs_binary  : binary mask or list of masks (one per image), or a
-                       SegResult (its .labeled images are used if present).
+                       SegResult (its .labeled images are used).
         pixsizes     : nm/pixel, scalar or one per image.
-        imgs         : source images (optional, used for display only).
+        imgs         : source images (optional, used for display and pp methods
+                       that need pixels); a list or a LazyList.
         fnames       : file names per image (optional).
         imgs_labeled : integer instance label images (e.g. from seg_usamy);
                        used instead of connected components of imgs_binary.
+        image_ids    : stable image keys (default: from fnames, see
+                       tables.make_image_ids).
         remove_edge_aggs, maxagg, min_size, max_coverage, max_edge_frac :
                        aggregate/image filters, see _label_image.
 
         A SegResult's per-instance columns (.info, e.g. class_id, class_name and
-        yolo_confidence from seg_usamy) are added to the table.
+        yolo_confidence from seg_usamy) are added to the table, and its YOLO
+        detections to aggs.detections (kind 'aggregate').
         """
-        info = None
+        info, dets = None, None
         if isinstance(imgs_binary, SegResult):
+            dets = imgs_binary.detections
             if imgs_labeled is None:
                 imgs_labeled, info = imgs_binary.labeled, imgs_binary.info
         elif imgs_labeled is None and imgs_binary is not None:
             imgs_labeled = SegResult(as_list(imgs_binary)).labeled  # connected components
         if imgs_labeled is None:
             raise ValueError('Give imgs_binary or imgs_labeled.')
-        self.meta = {}  # results that are not per-aggregate (e.g. pp.edm_sbs curve)
         src = as_list(imgs_labeled)
         n = len(src)
         info_cols = [] if info is None else [c for c in info.columns if c not in ('img_id', 'label')]
         info = {} if info is None else {i: g.set_index('label')[info_cols]
                                         for i, g in info.groupby('img_id')}
+        pixsizes = np.asarray(per_image(pixsizes, n, 'pixsizes'), dtype=float)
+        fnames = list(fnames) if fnames is not None else [None] * n
+        ids = tb.make_image_ids(fnames, n) if image_ids is None else list(image_ids)
+        if len(set(ids)) != n:
+            raise ValueError('image_ids must be unique, one per image.')
 
-        self.imgs = as_list(imgs)
-        self.pixsizes = np.asarray(per_image(pixsizes, n, 'pixsizes'), dtype=float)
-        self.fnames = list(fnames) if fnames is not None else [None] * n
-        self.labels = []
-
-        rows = []
+        self.imgs, self.labels, self.meta = as_list(imgs), [], {}
+        rows, status = [], []
         if verbose:
             print('Analyzing aggregates:')  # before the bar, so it isn't split
         it = tqdm(range(n)) if verbose else range(n)
         for ii in it:
-            lab, source, status = _label_image(src[ii], min_size=min_size, max_aggs=maxagg,
-                                               remove_edge_aggs=remove_edge_aggs,
-                                               max_coverage=max_coverage,
-                                               max_edge_frac=max_edge_frac)
+            lab, source, s = _label_image(src[ii], min_size=min_size, max_aggs=maxagg,
+                                          remove_edge_aggs=remove_edge_aggs,
+                                          max_coverage=max_coverage, max_edge_frac=max_edge_frac)
+            status.append(s)
             if lab is None:  # rejected image: keep an empty label image (small dtype)
                 self.labels.append(np.zeros(np.shape(src[ii]), np.uint8))
                 continue
             self.labels.append(lab)
-            res = measure_labels(lab, self.pixsizes[ii])
+            res = measure_labels(lab, pixsizes[ii])
             m = len(res['num_pixels'])
-            res.update(img_id=np.full(m, ii), label=np.arange(1, m + 1),
-                       fname=[self.fnames[ii]] * m, pixsize=np.full(m, self.pixsizes[ii]))
+            res.update(img_id=np.full(m, ii), image_id=ids[ii], label=np.arange(1, m + 1),
+                       fname=[fnames[ii]] * m, pixsize=np.full(m, pixsizes[ii]))
             if info_cols:  # the method's columns of each kept instance
                 vals = info.get(ii, pd.DataFrame(columns=info_cols)).reindex(source)
                 res.update({c: vals[c].to_numpy() for c in info_cols})
@@ -208,6 +222,13 @@ class Aggs(LegacyAggsMixin):
         df = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=columns[1:])
         df.insert(0, 'id', np.arange(len(df)))
         self.df = df[columns]
+        shapes = np.array([np.shape(lab)[:2] for lab in self.labels]).reshape(-1, 2)
+        self.images = pd.DataFrame({'image_id': ids, 'fname': fnames, 'pixsize': pixsizes,
+                                    'height': shapes[:, 0], 'width': shapes[:, 1],
+                                    'status': status}).rename_axis('img_id')
+        self.primaries = tb.empty(tb.PP_COLUMNS)
+        self.detections = tb.detections_table(dets, ids, 'aggregate')
+        self.pp_masks = {}
 
     # -- construction helpers ----------------------------------------------
     @classmethod
@@ -216,7 +237,7 @@ class Aggs(LegacyAggsMixin):
         return cls(None, pixsizes, imgs, fnames, imgs_labeled=imgs_labeled, **kwargs)
 
     def _subset(self, df):
-        new = copy.copy(self)  # shares imgs/labels lists
+        new = copy.copy(self)  # shares images, labels and the other tables
         # Own copy of the (small, scalar) table: adding columns to a filtered
         # Aggs never touches the parent (and no SettingWithCopyWarning).
         new.df = df.copy()
@@ -228,31 +249,156 @@ class Aggs(LegacyAggsMixin):
         return self._subset(self.df)
 
     def __setstate__(self, state):
-        state.setdefault('meta', {})  # Aggs pickled before meta existed
         self.__dict__.update(state)
+        if 'images' not in state:  # pickled before 0.4: build the linked tables
+            self._upgrade(state)
+
+    def _upgrade(self, state):
+        meta = state.get('meta', {})
+        n = len(self.labels)
+        ids = tb.make_image_ids(state.get('fnames'), n)
+        shapes = np.array([np.shape(lab)[:2] for lab in self.labels]).reshape(-1, 2)
+        kept = set(self.df['img_id'])
+        self.images = pd.DataFrame({
+            'image_id': ids, 'fname': state.get('fnames') or [None] * n,
+            'pixsize': np.asarray(state.get('pixsizes', np.nan), float) * np.ones(n),
+            'height': shapes[:, 0], 'width': shapes[:, 1],
+            'status': ['ok' if i in kept else 'rejected' for i in range(n)]}).rename_axis('img_id')
+        self.df.insert(2, 'image_id', [ids[i] for i in self.df['img_id']])
+        for k in ('pixsizes', 'fnames'):
+            self.__dict__.pop(k, None)
+        self.primaries, self.detections, self.pp_masks = tb.empty(tb.PP_COLUMNS), \
+            tb.empty(tb.DET_COLUMNS), {}
+        for method in ('kook', 'hough_simple'):
+            if method in meta:
+                self._set_primaries(method, circles=meta.pop(method))
+        if 'usamy' in meta:
+            self._set_primaries('usamy', records=meta.pop('usamy'))
+            meta.pop('usamy_particles', None)
+        if 'usamy_detections' in meta:
+            d = by_img_id(meta.pop('usamy_detections'), n, 'detections')
+            self.detections = tb.detections_table([d.get(i) for i in range(n)], ids, 'primary')
+        self.meta = meta
 
     def assign(self, **columns):
         """New Aggs with columns added or replaced (like DataFrame.assign)."""
         return self._subset(self.df.assign(**columns))
 
     @classmethod
-    def concat(cls, aggs_list):
-        """Combine several Aggs (images are appended; ids are renumbered)."""
-        new = copy.copy(aggs_list[0])
-        new.meta = {}
-        new.imgs, new.labels, new.fnames, dfs = [], [], [], []
-        pix = []
-        for a in aggs_list:
-            df = a.df.copy()
-            df['img_id'] += len(new.labels)
-            dfs.append(df)
-            new.labels += a.labels
-            new.imgs = None if (new.imgs is None or a.imgs is None) else new.imgs + a.imgs
-            new.fnames += a.fnames
-            pix.append(a.pixsizes)
-        new.pixsizes = np.concatenate(pix)
-        new.df = pd.concat(dfs, ignore_index=True)
+    def concat(cls, aggs_list, keys=None):
+        """
+        Combine several Aggs (images appended, img_id and aggregate ids
+        renumbered). image_ids must be unique across the inputs; keys (one per
+        Aggs, e.g. case names) prefix them as '<key>/<image_id>'.
+        """
+        parts = []
+        for k, a in enumerate(aggs_list):
+            a = a.copy()
+            if keys is not None:
+                a._rename_images({i: f'{keys[k]}/{i}' for i in a.images['image_id']})
+            parts.append(a)
+        ids = pd.concat([a.images['image_id'] for a in parts])
+        if ids.duplicated().any():
+            raise ValueError(f'Repeated image_ids {sorted(set(ids[ids.duplicated()]))[:5]}; '
+                             'pass keys=[...] to tell the inputs apart.')
+        new = copy.copy(parts[0])
+        offsets = np.cumsum([0] + [len(a.labels) for a in parts[:-1]])
+        new.df = pd.concat([a.df.assign(img_id=a.df['img_id'] + o) for a, o in zip(parts, offsets)],
+                           ignore_index=True)
         new.df['id'] = new.df.index
+        new.images = pd.concat([a.images for a in parts], ignore_index=True).rename_axis('img_id')
+        new.primaries = tb.concat([a.primaries for a in parts], tb.PP_COLUMNS)
+        new.detections = tb.concat([a.detections for a in parts], tb.DET_COLUMNS)
+        new.pp_masks = {k: v for a in parts for k, v in a.pp_masks.items()}
+        new.labels = concat_lists([a.labels for a in parts])
+        new.imgs = None if any(a.imgs is None for a in parts) else \
+            concat_lists([a.imgs for a in parts])
+        new.meta = {}
+        return new
+
+    def _rename_images(self, mapping):
+        """Rename image_ids in every table (in place; used on copies only)."""
+        self.df['image_id'] = self.df['image_id'].map(mapping)
+        self.images = self.images.assign(image_id=self.images['image_id'].map(mapping))
+        self.primaries = self.primaries.assign(image_id=self.primaries['image_id'].map(mapping))
+        self.detections = self.detections.assign(image_id=self.detections['image_id'].map(mapping))
+        self.pp_masks = {mapping[k]: v for k, v in self.pp_masks.items()}
+
+    # -- linked tables ----------------------------------------------------------
+    @property
+    def pixsizes(self):
+        """nm/pixel per image (aggs.images.pixsize)."""
+        return self.images['pixsize'].to_numpy(float)
+
+    @property
+    def fnames(self):
+        """File name per image (aggs.images.fname)."""
+        return self.images['fname'].tolist()
+
+    @property
+    def image_ids(self):
+        return self.images['image_id'].tolist()
+
+    def img_id_of(self, image_ids):
+        """Position(s) (img_id) of the given image_id(s)."""
+        pos = pd.Series(self.images.index, index=self.images['image_id'])
+        return pos[image_ids] if np.ndim(image_ids) else int(pos[image_ids])
+
+    def _set_primaries(self, method, circles=None, records=None):
+        """
+        Replace the primaries of `method` (in place; used on new Aggs only).
+        circles: {img_id: (centers (row, col), radii)}; records: {img_id: uSAMY records}.
+        """
+        parts, masks = [], {}
+        for i, spec in sorted((circles or records or {}).items()):
+            image_id, lab, pix = self.images['image_id'][i], self.labels[i], self.pixsizes[i]
+            if circles is not None:
+                parts.append(tb.circle_rows(image_id, *spec, lab, pix, method))
+            else:
+                rows, m = tb.mask_rows(image_id, spec, lab, pix, method)
+                parts.append(rows)
+                masks[image_id] = m
+        old = self.primaries[self.primaries['method'] != method]
+        self.primaries = tb.concat([old] + parts, tb.PP_COLUMNS)
+        self.pp_masks = {k: {p: m for p, m in v.items() if not p.startswith(method + ':')}
+                         for k, v in self.pp_masks.items()}
+        for k, m in masks.items():
+            self.pp_masks[k] = {**self.pp_masks.get(k, {}), **m}
+
+    def particles(self, method=None, cols=()):
+        """
+        Primary particles of the aggregates in this table (one row each), with
+        the aggregate id and the aggregate columns `cols`, e.g.
+        aggs[aggs.da > 50].particles('usamy', cols=['da']).
+        """
+        pp = self.primaries if method is None else \
+            self.primaries[self.primaries['method'] == method]
+        cols = [c for c in cols if c not in ('id', 'image_id', 'label')]
+        return pp.merge(self.df[['id', 'image_id', 'label', *cols]], on=['image_id', 'label'])
+
+    def primary_shapes(self, method):
+        """
+        {img_id: circles (centers, radii) or uSAMY-style records} of one method,
+        for aggs.view and tools.show(..., instances=...). All particles of the
+        images, also those outside the aggregates of this table.
+        """
+        rows = self.primaries[self.primaries['method'] == method]
+        pos = dict(zip(self.images['image_id'], self.images.index))
+        return {pos[k]: tb.shapes(g, self.pp_masks.get(k, {}))
+                for k, g in rows.groupby('image_id', sort=False)}
+
+    def add_image_columns(self, info, on='fname'):
+        """
+        New Aggs with columns added to aggs.images, matched on `on` (e.g.
+        tools.load_dm_meta(fd), on='fname'). Existing columns are kept.
+        """
+        key = (lambda s: s.map(lambda f: os.path.basename(str(f)))) if on == 'fname' else \
+            (lambda s: s)  # file names are matched without their folder
+        cols = [c for c in info.columns if c not in self.images.columns]
+        lookup = info.set_axis(key(info[on])).loc[lambda d: ~d.index.duplicated(), cols]
+        new = self.copy()
+        new.images = pd.concat([self.images, lookup.reindex(key(self.images[on]))
+                                .set_axis(self.images.index)], axis=1)
         return new
 
     # -- DataFrame-like access ---------------------------------------------
@@ -541,13 +687,13 @@ class Aggs(LegacyAggsMixin):
         primaries : primary particles to shade instead of the aggregates (Shade
                    toggle, key p; the aggregate outline turns black). One source
                    or a dict {name: source} to switch between methods:
-                     'kook' / 'hough_simple'  circles from pp.hough_kook2 /
-                                              pp.hough_simple (aggs.meta)
-                     'usamy'                  particles from pp.usamy (aggs.meta)
+                     'kook' / 'hough_simple' / 'usamy'  a method in aggs.primaries
+                                              (pp.hough_kook2, pp.hough_simple, pp.usamy)
                      SegResult                pp.seg_usamy
                      list per img_id          (centers, radii), uSAMY records or labels
                      (or {img_id: ...})
                    Only particles centred inside an aggregate of this table are shown.
+        Images are named by aggs.images.image_id (also in flags.json).
         **kwargs : passed to atems.viewer.view (flags_path, port, open_browser, ...).
 
         Returns a Viewer: .show() embeds it in a notebook, .flagged_indices gives
@@ -562,11 +708,11 @@ class Aggs(LegacyAggsMixin):
             if isinstance(src, str):
                 key = {'hough': 'kook', 'hough_kook2': 'kook', 'simple': 'hough_simple',
                        'usamy_pp': 'usamy'}.get(src.lower(), src.lower())
-                if key not in self.meta:
+                if key not in set(self.primaries['method']):
                     func = {'kook': 'hough_kook2'}.get(key, key)
-                    raise ValueError(f"No '{key}' primaries in aggs.meta; run "
+                    raise ValueError(f"No '{key}' primaries in aggs.primaries; run "
                                      f"aggs = pp.{func}(aggs) first.")
-                src = self.meta[key]
+                src = self.primary_shapes(key)
             else:
                 src = by_img_id(src, len(self.labels), 'primaries')
             return [src.get(i) for i in ids]
@@ -584,8 +730,7 @@ class Aggs(LegacyAggsMixin):
                 return lab
             return np.where(np.isin(lab, kept), lab, 0).astype(lab.dtype)
 
-        names = [os.path.splitext(os.path.basename(str(self.fnames[i])))[0]
-                 if self.fnames[i] else f'img_{i:04d}' for i in ids]
+        names = [self.images['image_id'][i] for i in ids]
         return view([self.image(i) for i in ids], [mask(i) for i in ids],
                     pixsizes=[self.pixsizes[i] for i in ids], names=names, ids=ids,
                     flags_dir=_common_dir([self.fnames[i] for i in ids]),

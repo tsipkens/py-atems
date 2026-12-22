@@ -73,13 +73,13 @@ def aggs(sample, ref_kmeans):
 def test_aggs_table(aggs, ref_aggs):
     ref = ref_aggs[[c for c in ref_aggs.columns
                     if not c.startswith(('dp_', 'sg_'))]]
-    _assert_frame_close(aggs.df.drop(columns=['fname']), ref)
+    _assert_frame_close(aggs.df.drop(columns=['fname', 'image_id']), ref)
 
 
 def test_aggs_remove_edge(sample, ref_kmeans, ref_aggs_noedge):
     imgs, pixsizes, fns = sample
     a = agg.Aggs(ref_kmeans, pixsizes, imgs, fns, remove_edge_aggs=True, verbose=False)
-    _assert_frame_close(a.df.drop(columns=['fname']), ref_aggs_noedge)
+    _assert_frame_close(a.df.drop(columns=['fname', 'image_id']), ref_aggs_noedge)
 
 
 def test_aggs_masks_consistent(aggs):
@@ -211,7 +211,7 @@ def test_workspace_roundtrip(sample, aggs, tmp_path):
                                                                         'crop_box': [0, 0, 2, 2]}]]},
                        method='usamy_pp')
     a = aggs.copy()
-    a.meta['kook'] = {0: (np.array([[5, 6]]), np.array([9]))}
+    a._set_primaries('kook', circles={0: (np.array([[5, 6]]), np.array([9]))})
     fn = str(tmp_path / 'sub' / 'ws.pkl.gz')
 
     tools.save_workspace(fn, aggs=a, seg_pp=seg_pp, data=sample, note='run 1')
@@ -220,7 +220,8 @@ def test_workspace_roundtrip(sample, aggs, tmp_path):
     pd.testing.assert_frame_equal(ws['aggs'].df, a.df)
     assert np.array_equal(ws['aggs'].labels[1], a.labels[1])
     assert np.array_equal(ws['aggs'].imgs[0], a.imgs[0])
-    assert np.array_equal(ws['aggs'].meta['kook'][0][0], [[5, 6]])
+    pd.testing.assert_frame_equal(ws['aggs'].primaries, a.primaries)
+    assert np.array_equal(ws['aggs'].primary_shapes('kook')[0][0], [[5, 6]])
     assert ws['seg_pp'].extra['particles'][0][0]['crop_box'] == [0, 0, 2, 2]
     assert type(ws['data']).__name__ == 'ImageSet' and ws['data'].fnames == list(fns)
 

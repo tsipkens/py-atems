@@ -26,6 +26,7 @@ from ..tools.progress import tqdm2 as tqdm
 from ..paths import CONFIG_DIR
 from ..utils import as_list, by_img_id
 from ..agg.result import SegResult
+from ..agg import tables as tb
 
 
 def _filter_pp_to_aggregates(detections, aggregate_masks):
@@ -53,7 +54,9 @@ def _filter_pp_to_aggregates(detections, aggregate_masks):
                 raise ValueError(f"PP detection field {key!r} does not align with boxes.")
             selected[key] = ([value for value, wanted in zip(values, keep) if wanted]
                              if key == "class_names" else np.asarray(values)[keep].copy())
-        selected["source_indices"] = np.flatnonzero(keep)
+        # Indices into the original YOLO list (kept when detections are reused).
+        source = np.asarray(detection.get("source_indices", np.arange(len(boxes))))
+        selected["source_indices"] = source[keep]
         if "image_shape" in detection:
             selected["image_shape"] = detection["image_shape"]
         filtered.append(selected)
@@ -96,79 +99,34 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
                      method='usamy_pp')
 
 
-PARTICLE_COLUMNS = ['img_id', 'record', 'label', 'agg_id', 'cx', 'cy', 'area_px', 'dp_px',
-                    'area', 'dp', 'yolo_confidence', 'sam_predicted_iou']
-
-
-def assign_particles(aggs, particles):
+def summarize_primaries(aggs, method, stat='mean', min_n=1):
     """
-    Table of accepted uSAMY primary particles, one row per particle, with the
-    aggregate each belongs to.
-
-    particles : a SegResult from pp.seg_usamy, a list with one list of
-                records per img_id, or {img_id: records}.
-
-    A particle belongs to the aggregate whose label is under its mask centroid
-    (the pixel containing it, as in the viewer). Columns:
-        img_id, record   image and index of the record in that image's list
-        label            aggregate label under the centroid (0 = background)
-        agg_id           aggs.df index of that aggregate; -1 if the centroid is on
-                         background or on an aggregate not in this table
-        cx, cy           centroid in image pixels (column, row)
-        area_px, dp_px   mask area and area-equivalent diameter in pixels
-        area, dp         the same in nm^2 and nm (pixel size from aggs.pixsizes)
-        yolo_confidence, sam_predicted_iou
+    New Aggs with per-aggregate statistics of the `method` rows of
+    aggs.primaries (a particle belongs to the aggregate under its centre):
+        dp_<method>      mean diameter (nm); geometric mean if stat='gmean'
+        dp_std_<method>  standard deviation of the diameters (nm)
+        n_pp_<method>    number of particles
+    Aggregates with fewer than min_n particles get NaN for dp_ and dp_std_.
+    Existing columns of these names are replaced, so re-running is safe.
     """
-    n = len(aggs.labels)
-    records = by_img_id(particles, n, 'particles')
-    agg_ids = {(int(i), int(l)): a for a, i, l in
-               zip(aggs.df.index, aggs.df['img_id'], aggs.df['label'])}
-    rows = []
-    for img_id, recs in sorted(records.items()):
-        if not 0 <= img_id < n:
-            raise ValueError(f'particles: img_id {img_id} is not in aggs (0..{n - 1}).')
-        lab = aggs.labels[img_id]
-        pixsize = float(aggs.pixsizes[img_id])
-        for k, rec in enumerate(recs):
-            if rec.get('status', 'accepted') != 'accepted' or rec.get('mask') is None:
-                continue
-            x1, y1 = rec['crop_box'][:2]
-            rr, cc = np.nonzero(rec['mask'])
-            if not len(rr):
-                continue
-            cy, cx = y1 + rr.mean(), x1 + cc.mean()
-            r, c = int(np.floor(cy + 0.5)), int(np.floor(cx + 0.5))
-            inside = 0 <= r < lab.shape[0] and 0 <= c < lab.shape[1]
-            label = int(lab[r, c]) if inside else 0
-            area_px = int(len(rr))
-            dp_px = 2 * np.sqrt(area_px / np.pi)
-            rows.append(dict(img_id=img_id, record=k, label=label,
-                             agg_id=agg_ids.get((img_id, label), -1), cx=cx, cy=cy,
-                             area_px=area_px, dp_px=dp_px, area=area_px * pixsize ** 2,
-                             dp=dp_px * pixsize,
-                             yolo_confidence=rec.get('yolo_confidence', np.nan),
-                             sam_predicted_iou=rec.get('sam_predicted_iou', np.nan)))
-    return pd.DataFrame(rows, columns=PARTICLE_COLUMNS).astype(
-        {'img_id': int, 'record': int, 'label': int, 'agg_id': int, 'area_px': int})
-
-
-def summarize_particles(aggs, table, name='usamy', min_n=1):
-    """
-    New Aggs with per-aggregate primary-particle statistics from a particle
-    table (assign_particles): dp_<name> (mean dp, nm), dp_std_<name> (standard
-    deviation, nm) and n_pp_<name> (number of particles). Aggregates with fewer
-    than min_n particles get NaN for dp_<name> and dp_std_<name>. Existing
-    columns of these names are replaced, so re-running is safe.
-    """
-    new = aggs.copy()
-    t = table[table['agg_id'] >= 0]
-    stats = t.groupby('agg_id')['dp'].agg(['mean', 'std', 'size']).reindex(new.df.index)
-    n_pp = stats['size'].fillna(0).astype(int)
+    t = aggs.particles(method)
+    dp = t['dp'].astype(float)
+    g = (np.log(dp) if stat == 'gmean' else dp).groupby(t['id'])
+    s = pd.DataFrame({'m': g.mean(), 'n': g.size()}).reindex(aggs.df['id'])
+    s['m'] = np.exp(s['m']) if stat == 'gmean' else s['m']
+    s['s'] = dp.groupby(t['id']).std().reindex(aggs.df['id'])
+    n_pp = s['n'].fillna(0).astype(int).to_numpy()
     ok = n_pp >= max(min_n, 1)
-    new[f'dp_{name}'] = stats['mean'].where(ok)
-    new[f'dp_std_{name}'] = stats['std'].where(ok)
-    new[f'n_pp_{name}'] = n_pp
-    return new
+    return aggs.assign(**{f'dp_{method}': np.where(ok, s['m'], np.nan),
+                          f'dp_std_{method}': np.where(ok, s['s'], np.nan),
+                          f'n_pp_{method}': n_pp})
+
+
+def _pp_detections(aggs, detections):
+    """PP detections (aggs.detections-style table, list or {img_id: dict}) -> {img_id: dict}."""
+    if isinstance(detections, pd.DataFrame):
+        return dict(enumerate(tb.detection_dicts(detections, aggs.image_ids, 'primary')))
+    return by_img_id(detections, len(aggs.labels), 'detections')
 
 
 def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
@@ -179,8 +137,8 @@ def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
     particles  : existing uSAMY results to use instead of segmenting (a
                  SegResult from pp.seg_usamy, a list of records per img_id
                  or {img_id: records}).
-    detections : PP detections to reuse (list per img_id or {img_id: det},
-                 e.g. aggs.meta['usamy_detections']); skips YOLO.
+    detections : PP detections to reuse, skipping YOLO: aggs.detections (rows of
+                 kind 'primary'), a list per img_id or {img_id: det}.
     min_n      : minimum particles per aggregate for dp_usamy.
     **seg_opts : passed to pp.seg_usamy (yolo_opts, device, checkpoint, opts,
                  segmenter), e.g. **config.USAMY_PP.
@@ -190,13 +148,12 @@ def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
     time but skips particles in the dropped aggregates. Images come from
     aggs.imgs.
 
-    Adds columns dp_usamy, dp_std_usamy, n_pp_usamy and dp (= dp_usamy), and
-    in aggs.meta:
-        'usamy'             {img_id: particle records} (aggs.view(primaries='usamy'))
-        'usamy_particles'   particle table (see assign_particles)
-        'usamy_detections'  {img_id: PP detections}, if known
+    The particles replace the 'usamy' rows of aggs.primaries (masks in
+    aggs.pp_masks; aggs.particles('usamy') joins them to the aggregates), and
+    the PP detections replace the 'primary' rows of aggs.detections. Adds
+    columns dp_usamy, dp_std_usamy, n_pp_usamy (see summarize_primaries) and
+    dp (= dp_usamy).
     """
-    n = len(aggs.labels)
     if particles is None:
         if aggs.imgs is None:
             raise ValueError('aggs has no images (saved with images=False?); '
@@ -206,7 +163,7 @@ def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
         masks = [np.isin(aggs.labels[i], kept[i]) for i in ids]
         dets = None
         if detections is not None:
-            detections = by_img_id(detections, n, 'detections')
+            detections = _pp_detections(aggs, detections)
             missing = [i for i in ids if i not in detections]
             if missing:
                 raise ValueError(f'detections: none for img_ids {missing}.')
@@ -222,17 +179,19 @@ def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
             raise TypeError(f'pp.usamy: {sorted(seg_opts)} are only used without particles=.')
         if isinstance(particles, SegResult) and detections is None and particles.detections:
             detections = particles.detections
-        records = by_img_id(particles, n, 'particles')
+        records = by_img_id(particles, len(aggs.labels), 'particles')
         if detections is not None:
-            detections = by_img_id(detections, n, 'detections')
+            detections = _pp_detections(aggs, detections)
 
-    table = assign_particles(aggs, records)
-    new = summarize_particles(aggs, table, 'usamy', min_n=min_n)
-    new['dp'] = new['dp_usamy']
-    new.meta['usamy'] = records
-    new.meta['usamy_particles'] = table
+    new = aggs.copy()
+    new._set_primaries('usamy', records=records)
     if detections is not None:
-        new.meta['usamy_detections'] = detections
+        rows = tb.detections_table([detections.get(i) for i in range(len(aggs.labels))],
+                                   aggs.image_ids, 'primary')
+        other = new.detections[new.detections['kind'] != 'primary']
+        new.detections = tb.concat([other, rows], tb.DET_COLUMNS)
+    new = summarize_primaries(new, 'usamy', min_n=min_n)
+    new['dp'] = new['dp_usamy']
     return new
 
 
@@ -487,14 +446,14 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
 def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
     """
     Circular Hough transform on each aggregate's mask outline; returns a new
-    Aggs with dp_hough_simple (mean circle diameter inside the aggregate).
-    The circles kept for each image (inside their aggregate, image pixel
-    coordinates) are in aggs.meta['hough_simple'][img_id] = (centers, radii),
-    centers as (row, col), as for hough_kook2. aggs.view(primaries='hough_simple')
-    draws them.
+    Aggs with dp_hough_simple (mean circle diameter inside the aggregate),
+    dp_std_hough_simple and n_pp_hough_simple. The circles kept (centred inside
+    their aggregate) are the 'hough_simple' rows of aggs.primaries;
+    aggs.view(primaries='hough_simple') draws them.
     CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs; returns a
     new Aggs (input not modified).
     """
+    legacy = not hasattr(Aggs, 'primaries')
     Aggs = Aggs.copy()
     opts = opts or {'rmax': 50, 'rmin': 8, 'sens_val': 0.75}
     radii_range = np.arange(opts['rmin'] * 2, opts['rmax'])
@@ -509,44 +468,26 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
                                               min_ydistance=40, normalize=True)
         inside = m[cy, cx]
         cx, cy, radii = cx[inside], cy[inside], radii[inside]
-        out[k] = Aggs.loc[aa, 'pixsize'] * np.mean(2 * radii) if len(radii) else np.nan
-
-        row = Aggs.loc[aa]
-        if not {'c0', 'r0', 'img_id'} <= set(row.index):  # legacy DataFrame
+        if legacy:  # legacy DataFrame: only the column
+            out[k] = Aggs.loc[aa, 'pixsize'] * np.mean(2 * radii) if len(radii) else np.nan
             continue
+        row = Aggs.loc[aa]
         ox, oy = max(int(row['c0']) - pad, 0), max(int(row['r0']) - pad, 0)  # crop offset
         c = circles.setdefault(int(row['img_id']), ([], []))
         c[0].extend(zip(cy + oy, cx + ox))
         c[1].extend(radii)
 
-        if f_plot and len(radii) and hasattr(Aggs, 'show_agg'):
+        if f_plot and len(radii):
             b = Aggs.show_agg(aa, pad=pad)
             tools.add_circles(b.axes[0], cx + ox, cy + oy, radii, color='r', lw=0.8)
 
-    Aggs['dp_hough_simple'] = out
-    if hasattr(Aggs, 'meta'):
-        Aggs.meta['hough_simple'] = {
-            i: (np.asarray(c, dtype=int).reshape(-1, 2), np.asarray(r))
-            for i, (c, r) in circles.items()}
     print('\n')
-    return Aggs
-
-
-def kook_stats(aggs, aa, centers, radii):
-    """
-    Circles (centers (row, col), radii in px) centred inside aggregate aa ->
-    {'centers', 'radii', 'dp', 'dpm', 'dpg', 'sg', 'Np'} (diameters in nm; the
-    old Pp_kook entry).
-    """
-    centers = np.asarray(centers, dtype=int).reshape(-1, 2)
-    radii = np.asarray(radii)
-    inside = aggs.mask(aa)[centers[:, 0], centers[:, 1]]
-    dp = radii[inside] * aggs.loc[aa, 'pixsize'] * 2
-    with np.errstate(divide='ignore'):
-        return {'centers': centers[inside], 'radii': radii[inside], 'dp': dp,
-                'dpm': np.mean(dp) if len(dp) else np.nan,
-                'dpg': np.exp(np.mean(np.log(dp))) if len(dp) else np.nan,
-                'sg': np.log(np.std(dp)) if len(dp) else np.nan, 'Np': len(dp)}
+    if legacy:
+        Aggs['dp_hough_simple'] = out
+        return Aggs
+    Aggs._set_primaries('hough_simple', circles={
+        i: (np.asarray(c, dtype=int).reshape(-1, 2), np.asarray(r)) for i, (c, r) in circles.items()})
+    return summarize_primaries(Aggs, 'hough_simple')
 
 
 def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
@@ -554,9 +495,9 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
     Modified Kook et al. (2016) algorithm: Hough circles on the pre-processed
     image, assigned to aggregates through their masks. Returns a new Aggs
     with dp_kook (geometric mean diameter of the circles centred inside the
-    aggregate, nm), n_pp_kook (their number) and dp. All circles found in each
-    image are in aggs.meta['kook'][img_id] = (centers, radii); a circle
-    belongs to the aggregate whose mask contains its centre.
+    aggregate, nm), dp_std_kook, n_pp_kook (their number) and dp. All circles
+    found in each image are the 'kook' rows of aggs.primaries (label 0 = centre
+    on background).
 
     Original code by Ben Gigone and Emre Karatas, adapted by Yiling Kang and
     Timothy Sipkens. Pre-processing: background subtraction, median filter,
@@ -564,19 +505,16 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
 
     CHANGED: ported from the old list-of-dicts Aggs to agg.Aggs. Returns only
     the new Aggs (previously (Aggs, centers, radii) of the last image). The
-    per-aggregate Pp_kook dicts were replaced by n_pp_kook and meta['kook']
+    per-aggregate Pp_kook dicts were replaced by n_pp_kook and aggs.primaries
     (atems.legacy.pp.hough_kook2 still adds Pp_kook).
     """
     opts = opts or {'max_img_count': 255, 'self_subt': 0.8, 'mf': 1, 'alpha': 0.1,
                     'rmax': 50, 'rmin': 8, 'sens_val': 0.75}
     Aggs = Aggs.copy()
-    Aggs['dp_kook'] = np.nan
-    Aggs['n_pp_kook'] = 0
     circles = {}
 
     for img_id in tqdm(list(Aggs.img_ids)):
-        idx_agg = Aggs.index[Aggs['img_id'] == img_id]
-        pixsize = Aggs.loc[idx_agg[0], 'pixsize']
+        pixsize = Aggs.pixsizes[img_id]
         img = Aggs.image(img_id).astype(float)
 
         img_bgs = np.maximum(opts['max_img_count'] - img - opts['self_subt'] * img, 0).astype(np.uint8)
@@ -599,12 +537,8 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
             tools.draw(ax, Aggs.image(img_id), pixsize=pixsize)
             tools.add_circles(ax, cx, cy, radii, color='r', lw=0.8)
 
-        for aa in idx_agg:
-            Pp = kook_stats(Aggs, aa, centers, radii)
-            Aggs.loc[aa, 'dp_kook'] = Pp['dpg']
-            Aggs.loc[aa, 'n_pp_kook'] = Pp['Np']
-
-    Aggs['dp'] = Aggs['dp_kook']
-    Aggs.meta['kook'] = circles
     print('\n')
+    Aggs._set_primaries('kook', circles=circles)
+    Aggs = summarize_primaries(Aggs, 'kook', stat='gmean')
+    Aggs['dp'] = Aggs['dp_kook']
     return Aggs

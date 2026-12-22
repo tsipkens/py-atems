@@ -134,7 +134,8 @@ def test_primaries(aggs, kw):
     r_in, c_in = np.argwhere(lab == row.label)[len(np.argwhere(lab == row.label)) // 2]
     r_out, c_out = np.argwhere(lab == 0)[0]
     # Hough-style circles (centers as row, col): one in the aggregate, one in background
-    a.meta['kook'] = {0: (np.array([[r_in, c_in], [r_out, c_out]]), np.array([10, 12]))}
+    a._set_primaries('kook', circles={0: (np.array([[r_in, c_in], [r_out, c_out]]),
+                                          np.array([10, 12]))})
     # uSAMY-style records: local masks + crop_box; rejected and background ones dropped
     disk = np.hypot(*np.mgrid[-8:9, -8:9]) <= 8
 
@@ -176,16 +177,16 @@ def test_hough_simple_stores_circles(aggs):
     from atems import pp
     big = aggs.sort('da', ascending=False)[:3]
     out = pp.hough_simple(big)
-    circles = out.meta['hough_simple']
+    circles = out.primary_shapes('hough_simple')
     assert set(circles) <= set(big.df.img_id)
     n = 0
     for img_id, (centers, radii) in circles.items():
         assert centers.shape == (len(radii), 2)
         lab = big.labels[img_id]
         kept = set(big.df.label[big.df.img_id == img_id])
-        assert all(lab[r, c] in kept for r, c in centers)  # image coordinates, inside
+        assert all(lab[int(r), int(c)] in kept for r, c in centers)  # image coordinates, inside
         n += len(radii)
-    assert n > 0 and 'hough_simple' not in aggs.meta
+    assert n > 0 and n == out.n_pp_hough_simple.sum() and aggs.primaries.empty
 
 
 @pytest.mark.slow
@@ -196,7 +197,7 @@ def test_hough_kook2_scalar_columns(aggs):
     out = pp.hough_kook2(sub)
     assert 'Pp_kook' not in out.df and out.df.dtypes['n_pp_kook'].kind == 'i'
     assert out.n_pp_kook.sum() > 0
-    # legacy rebuilds the old per-aggregate dicts from meta['kook'], consistently
+    # legacy rebuilds the old per-aggregate dicts from aggs.primaries, consistently
     old = sub.copy()
     legacy_pp.hough_kook2(old)
     for aa in out.index:

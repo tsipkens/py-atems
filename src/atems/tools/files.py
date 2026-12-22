@@ -299,8 +299,8 @@ def load_dm_meta(fd, n=None, extra=None, tags=False):
 
         imgs, pixsizes, fns = tools.load_dm(fd)
         info = tools.load_dm_meta(fd)
-        aggs.meta['images'] = info
-        aggs.df.join(info[['voltage_kV', 'mag']], on='img_id')   # per-aggregate
+        aggs = aggs.add_image_columns(info)              # matched on file name
+        aggs.df.join(aggs.images[['voltage_kV', 'mag']], on='img_id')   # per-aggregate
     """
     from .. import dm_lib as dm
     if isinstance(fd, (str, os.PathLike)) and os.path.isdir(fd):

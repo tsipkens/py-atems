@@ -19,11 +19,12 @@ aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # uses seg.labeled
 aggs.show()
 
 # Primary particles inside the aggregates: adds dp_usamy, dp_std_usamy, n_pp_usamy
-# and keeps the particle records in aggs.meta['usamy'].
+# and keeps the particles in aggs.primaries (one row each; aggs.particles('usamy')).
 aggs = pp.usamy(aggs, yolo_opts=config.PP_YOLO, device=config.DEVICE, **config.USAMY_PP)
 
 if config.SHOW_RESULTS:
-    particles = [aggs.meta['usamy'].get(i, []) for i in range(len(imgs))]
+    shapes = aggs.primary_shapes('usamy')
+    particles = [shapes.get(i, []) for i in range(len(imgs))]
     tools.show(imgs, seg.binary, instances=particles, pixsizes=pixsizes, fill=0)
 plt.show()
 

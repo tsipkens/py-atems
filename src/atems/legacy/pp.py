@@ -44,12 +44,30 @@ def hough_simple(Aggs, f_plot=False, opts=None, imgs_binary=None):
     return Aggs
 
 
+def kook_stats(aggs, aa, centers, radii):
+    """
+    Circles (centers (row, col), radii in px) centred inside aggregate aa ->
+    {'centers', 'radii', 'dp', 'dpm', 'dpg', 'sg', 'Np'} (diameters in nm; the
+    old Pp_kook entry).
+    """
+    centers = np.asarray(centers, dtype=int).reshape(-1, 2)
+    radii = np.asarray(radii)
+    inside = aggs.mask(aa)[centers[:, 0], centers[:, 1]]
+    dp = radii[inside] * aggs.loc[aa, 'pixsize'] * 2
+    with np.errstate(divide='ignore'):
+        return {'centers': centers[inside], 'radii': radii[inside], 'dp': dp,
+                'dpm': np.mean(dp) if len(dp) else np.nan,
+                'dpg': np.exp(np.mean(np.log(dp))) if len(dp) else np.nan,
+                'sg': np.log(np.std(dp)) if len(dp) else np.nan, 'Np': len(dp)}
+
+
 def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
     """Old behaviour: modifies Aggs in place; returns (Aggs, centers, radii) of the last image."""
     new = _pp.hough_kook2(Aggs, f_plot, opts, imgs_binary)
-    circles = new.meta['kook']
-    new['Pp_kook'] = [_pp.kook_stats(new, aa, *circles[int(new.loc[aa, 'img_id'])])
-                      for aa in new.index]  # old per-aggregate dicts, rebuilt from meta
+    circles = new.primary_shapes('kook')
+    empty = (np.zeros((0, 2), int), np.zeros(0))
+    new['Pp_kook'] = [kook_stats(new, aa, *circles.get(int(new.loc[aa, 'img_id']), empty))
+                      for aa in new.index]  # old per-aggregate dicts, rebuilt from primaries
     _write_back(Aggs, new, ['dp_kook', 'Pp_kook', 'dp'])
     centers, radii = circles[list(circles)[-1]] if circles else (None, None)
     return Aggs, centers, radii

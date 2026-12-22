@@ -770,3 +770,40 @@ Every `seg_*` returns a `SegResult` with the same interface:
 - `microsam.segment_usamy` returns `(labeled, rows, records)`; `return_classes` was removed.
 - `SegResult`s pickled by earlier versions (e.g. in workspaces) still load; their
   `extra['classes']` becomes `info`.
+
+### 16.3 Linked tables with stable keys
+
+An `Aggs` is now a set of tables that link through stable keys, never through list
+positions, so rows stay matched after filtering, concatenating, saving and loading:
+
+| Table | One row per | Key | Notes |
+|---|---|---|---|
+| `aggs.images` | image | `image_id` | `fname`, `pixsize`, `height`, `width`, `status` (`'ok'` or why the image was rejected); index = `img_id` |
+| `aggs.df` | aggregate | (`image_id`, `label`) | new column `image_id` |
+| `aggs.primaries` | primary particle, all methods | (`image_id`, `pp_id`) | `pp_id` like `'usamy:12'`; `label` = aggregate under the centre (0 = background); `cx`, `cy`, `dp_px`, `dp`, `shape` (`'circle'`/`'mask'`), `det_id` |
+| `aggs.detections` | YOLO box | (`image_id`, `det_id`) | `kind` `'aggregate'` (from `seg_usamy`) or `'primary'` (from `pp.usamy`) |
+
+- `image_id` is the file stem (relative path if stems repeat; `img_0000` without file
+  names). `img_id` stays the position in `labels`/`imgs`. `aggs.img_id_of(image_id)` maps back.
+- `aggs.pixsizes` and `aggs.fnames` are now read-only views of `aggs.images`.
+- **Primaries moved out of `meta`.** `pp.hough_kook2`, `pp.hough_simple` and `pp.usamy`
+  write their particles to `aggs.primaries` (uSAMY masks in `aggs.pp_masks`
+  `{image_id: {pp_id: mask}}`). `meta['kook']`, `meta['hough_simple']`, `meta['usamy']`,
+  `meta['usamy_particles']` and `meta['usamy_detections']` are gone.
+  - `aggs.particles(method, cols=[...])` joins particles to the aggregates of this table
+    (column `id`), replacing `pp.assign_particles` / `meta['usamy_particles']`.
+  - `pp.summarize_primaries(aggs, method, stat='mean'|'gmean', min_n=1)` adds `dp_<m>`,
+    `dp_std_<m>`, `n_pp_<m>` for any method, replacing `pp.summarize_particles`. Kook
+    uses the geometric mean (`dp_kook` values unchanged); `hough_simple` now also adds
+    `dp_std_hough_simple` and `n_pp_hough_simple`.
+  - `aggs.primary_shapes(method)` gives `{img_id: (centers, radii) or records}` for
+    `tools.show(..., instances=)`; `aggs.view(primaries='usamy')` reads the table.
+  - `pp.usamy(aggs, detections=aggs.detections)` reuses stored PP boxes. Reused
+    detections keep their original indices (`det_id`), so particle → box links are stable.
+  - `pp.kook_stats` moved to `atems.legacy.pp` (used for the legacy `Pp_kook`).
+- `Aggs.concat([a, b], keys=['run1', 'run2'])` combines Aggs (image ids prefixed by the
+  keys; repeated image ids are refused).
+- `aggs.add_image_columns(tools.load_dm_meta(fd))` adds imaging settings to `aggs.images`,
+  matched on file name (replaces the suggested `aggs.meta['images']`).
+- Aggs pickled by earlier versions still load: the tables are built and the old `meta`
+  entries are moved into `primaries` / `detections`.
