@@ -710,8 +710,11 @@ aggs[aggs.class_name == 'aggregate']                # use the model's class name
 - `microsam.segment_usamy` numbers instances with a counter instead of `labeled.max() + 1`, which
   could reuse a number after an instance was completely covered by a later one. Otherwise the
   label images are unchanged. It has a new `return_classes=` flag.
-- `aggs.match_detections` still works, but it overwrites `class_name` (`None` where no box
-  matches), so it is no longer needed after `seg_usamy`.
+- `aggs.match_detections` (and `agg.match_detects_to_aggs`) is for an `Aggs` built without
+  classes (binary masks, label images, other `seg_*`). On an `Aggs` that already has the exact
+  classes from `seg_usamy`, it would replace them with approximate box matches (`None` where
+  no box matches), so it now raises a `ValueError`. `overwrite=True` does it anyway and drops
+  `class_id` and `yolo_confidence`, so the table doesn't mix exact and matched values.
 - Test: `test_aggs_yolo_classes` in `tests/test_pp_usamy.py`.
 
 ## 15. `pp.hough_kook2`: `Pp_kook` column → `n_pp_kook`

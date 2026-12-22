@@ -618,9 +618,13 @@ class Aggs(LegacyAggsMixin):
         return viewer
 
     # -- matching / IO --------------------------------------------------------
-    def match_detections(self, imgs_detect, iou_threshold=0.5):
-        """Assign YOLO classes to aggregates (see match_detects_to_aggs)."""
-        return match_detects_to_aggs(imgs_detect, self, iou_threshold)
+    def match_detections(self, imgs_detect, iou_threshold=0.5, overwrite=False):
+        """
+        Assign YOLO classes to aggregates by box matching (see
+        match_detects_to_aggs). Not needed after seg_usamy, whose classes are
+        exact: that raises a ValueError unless overwrite=True.
+        """
+        return match_detects_to_aggs(imgs_detect, self, iou_threshold, overwrite)
 
     def save(self, fname, images=True):
         """
@@ -664,13 +668,26 @@ def _iou_matrix(boxes_a, boxes_b):
     return inter / np.maximum(area(a)[:, None] + area(b)[None, :] - inter, 1e-6)
 
 
-def match_detects_to_aggs(imgs_detect, aggs, iou_threshold=0.5):
+def match_detects_to_aggs(imgs_detect, aggs, iou_threshold=0.5, overwrite=False):
     """
     Match YOLO boxes to aggregate bounding boxes (Hungarian, 1-to-1) and store
     the matched class name in aggs['class_name']. Returns per-image details.
+
+    For an Aggs built without classes (binary masks, label images, other
+    seg_*). An Aggs built from a seg_usamy SegResult already has the exact
+    class of each aggregate (class_id, class_name, yolo_confidence), and this
+    approximate match would replace it, so that raises a ValueError unless
+    overwrite=True (which also drops class_id and yolo_confidence).
     """
     from scipy.optimize import linear_sum_assignment
     df = aggs.df
+    if 'class_id' in df.columns:
+        if not overwrite:
+            raise ValueError(
+                'This Aggs already has exact YOLO classes from seg_usamy (class_id, '
+                'class_name, yolo_confidence); box matching would replace them with '
+                'approximate ones. Pass overwrite=True to do it anyway.')
+        df.drop(columns=['class_id', 'yolo_confidence'], errors='ignore', inplace=True)
     df['class_name'] = None
     results = []
     for img_id, det in enumerate(imgs_detect):

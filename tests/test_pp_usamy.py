@@ -190,3 +190,17 @@ def test_aggs_yolo_classes():
         assert src[int(np.unique(lab[a.labels[r.img_id] == r.label])[0])] == r.class_name
     assert a[a.class_name == 'soot']['label'].tolist() == [3]  # survives filtering
     assert 'class_name' not in agg.Aggs([lab > 0], PIX, verbose=False).df
+
+    # box matching would replace the exact classes: refused unless overwrite=True
+    dets = [{'boxes': np.array([[100., 100., 160., 150.]]), 'class_names': ['box'],
+             'confidences': [0.6]}]
+    with pytest.raises(ValueError, match='overwrite=True'):
+        a.match_detections(dets)
+    assert a['class_name'].tolist() == ['aggregate', 'other', 'soot']  # unchanged
+    b = a.copy()
+    b.match_detections(dets, overwrite=True)
+    assert b['class_name'].tolist() == [None, None, 'box']
+    assert 'class_id' not in b.df and 'yolo_confidence' not in b.df
+    plain = agg.Aggs([lab > 0], PIX, verbose=False)  # no classes: matching still works
+    plain.match_detections(dets)
+    assert 'box' in plain['class_name'].tolist()
