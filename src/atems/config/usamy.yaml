@@ -74,3 +74,4 @@ usamy_pp:
     min_neighbors: 1
     neighbor_padding_fraction: 0.35
     neighbor_padding_pixels: 6
+    shared_windows: false   # true: ~5x faster; masks change slightly (dp ~ +1%, CHANGES 20)

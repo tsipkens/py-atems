@@ -209,3 +209,31 @@ def test_aggs_yolo_classes():
     m = plain.match_detections(dets)
     assert 'box' in m['class_name'].tolist() and 'class_name' not in plain.df
     assert (m.df.match_iou.dropna() >= 0.5).all()
+
+
+def test_shared_windows():
+    from atems.pp import usamy_pp
+    from atems.agg.microsam import pad_box
+    boxes = np.array([[100, 100, 116, 116], [120, 105, 136, 121], [140, 100, 156, 116],
+                      [400, 400, 416, 416]], float)    # three close together, one far away
+    shape, todo = (600, 600), [0, 1, 2, 3]
+    own = usamy_pp._windows(boxes, todo, shape, usamy_pp._options(None))
+    shared = usamy_pp._windows(boxes, todo, shape, usamy_pp._options({'shared_windows': True}))
+    assert len({tuple(w) for w in own.values()}) == 4
+    assert len({tuple(shared[i]) for i in (0, 1, 2)}) == 1          # one window, one encoder call
+    np.testing.assert_array_equal(shared[3], own[3])                # lone particle: usual window
+    w = shared[0]
+    assert w[2] - w[0] == w[3] - w[1] == 128                        # trained window size
+    for i in (0, 1, 2):                                             # each padded box inside
+        x1, y1, x2, y2 = pad_box(boxes[i], shape, 0.25, 4)
+        assert w[0] <= x1 and w[1] <= y1 and x2 <= w[2] and y2 <= w[3]
+    with pytest.raises(ValueError, match='shared_windows'):
+        usamy_pp._options({'shared_windows': 'yes'})
+    # segment() gives one record per box either way (FakeSegmenter: mask = prompt box)
+    img = np.full(shape, 200, np.uint8)
+    det = {'boxes': boxes, 'classes': np.zeros(4), 'confidences': np.full(4, 0.8),
+           'class_names': ['pp'] * 4}
+    for opts in ({'min_neighbors': 0}, {'min_neighbors': 0, 'shared_windows': True}):
+        _, recs = usamy_pp.segment([img], [det], 1.0, opts=opts, segmenter=FakeSegmenter())
+        assert [r['status'] for r in recs[0]] == ['accepted'] * 4
+        assert [r['area_px'] for r in recs[0]] == [256] * 4

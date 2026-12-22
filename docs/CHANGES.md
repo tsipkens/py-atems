@@ -908,3 +908,62 @@ now use one 10-colour palette, defined once in `tools/colors.py`:
   not reused.
 - `tests/test_viewer.py` checks that the Python palette, the viewer's PNG palette and the
   list in `static/index.html` agree.
+
+---
+
+## 19. da / dp circles in the viewer
+
+`aggs.view()` now draws circles on each aggregate, as `aggs.show()` does: da amber, dp
+black and, on request, Rg black and dashed (thinner). They are centred on the aggregate centroid
+(`cx`, `cy`), with the same radii as the static plots (`da / 2`, `dp / 2`, `Rg`, converted
+to pixels).
+
+- `aggs.view(circles=('da', 'dp'), dp_type='')`: `circles` takes any of `'da'`, `'dp'` and
+  `'Rg'`, or `None` for no circles. `dp_type='pcm'` takes dp from `dp_pcm`, as in
+  `aggs.show`. If the dp column is missing (no pp method has run), only da is drawn.
+- In the page, the **Circles** chip (key `c`) toggles them, and a legend at the top left
+  lists the circles drawn. They are SVG with a constant screen width at every zoom, and
+  they do not depend on the mask, fill or outline settings.
+- `atems.view(..., circles=)` takes one list per image of records `{x, y, da, dp, Rg}`
+  (pixels; keys optional). They come from the new endpoint `GET /circ/{i}`, and `/index`
+  has a `circ` flag per image.
+
+---
+
+## 20. uSAMY-pp: shared SAM windows (opt-in)
+
+uSAMY-pp runs microSAM's image encoder once per particle, on a 128 px window around it.
+The encoder upscales each window to 1024 px, so it accounts for nearly all of the time,
+about 0.9 s per particle on a GTX 1650 Ti.
+
+- **New option `shared_windows`** (`opts={'shared_windows': True}` for `pp.usamy` /
+  `pp.seg_usamy`, or `usamy_pp.opts.shared_windows` in `usamy.yaml`). Default `False`;
+  results without it are unchanged.
+  - Nearby particles share one 128 px window, so the encoder runs once per window instead of
+    once per particle.
+  - From each ungrouped particle, its nearest neighbours join while all their padded boxes
+    still fit in the window; the window is centred on the group.
+  - Each particle keeps at least its usual padding as context, at the trained scale. A
+    particle without such neighbours gets its usual window.
+- **Measured** on the 73 eclif3 images (1038 particles), against the default:
+
+  | | Result |
+  |---|---|
+  | Encoder calls | 172 instead of ~1005 |
+  | Time | 168 s instead of ~15 min (about 5×) |
+  | Accept/reject changes | none |
+  | Mask IoU per particle | mean 0.89; 5th percentile 0.76 |
+  | Particle `dp` | +1.25 % on average; median ±2.4 % |
+  | Aggregate `dp_usamy` | +1.0 % on average; median ±1.4 %; largest 9 % |
+
+  Particles come out about 1 % larger, likely because off-centre particles have less
+  context on one side. Use the option for exploratory runs, and don't mix results with and
+  without it in one comparison. Whether shared or own windows are closer to the truth was
+  not tested.
+- Batching the encoder (several windows per GPU call, masks unchanged) was also tried and
+  dropped. On a 4 GB GPU a batch of 2 already overflows into shared memory: 2.6× slower.
+  Batches of 4 or more run out of memory.
+- `working/compare_shared_windows.py` (gitignored) repeats the comparison for a workspace
+  that has `aggs` and `seg_pp`.
+- **dp circles are black** (were white) in the static figures too: `tools.ANNOT['dp']` is
+  `'k'` (was `'w'`). Rg is also black but dashed and thinner.
