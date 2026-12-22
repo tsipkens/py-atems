@@ -45,6 +45,7 @@ usamy:
     nmm_threshold: 0.90
     nmm_max_size_difference_pct: 100.0   # null disables the size guard
     preserve_contained_boxes: false
+    merge_mask_overlap: 0.50   # merge SAM masks sharing >= this of the smaller one; null disables
 
 # Standalone MicroSAM (main_microsam.py). null uses the standalone checkpoint.
 microsam:

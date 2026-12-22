@@ -340,8 +340,10 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
     Returns a SegResult with .labeled (one label per accepted instance;
     agg.Aggs uses it to keep touching instances separate), .detections, .info
     (per label: class_id, class_name, yolo_confidence, sam_predicted_iou,
-    nmm_group_size; agg.Aggs adds these as columns) and, with
-    return_instances=True, .extra['records'].
+    nmm_group_size, n_merged; agg.Aggs adds these as columns) and, with
+    return_instances=True, .extra['records']. Overlapping SAM masks are merged
+    into one aggregate (opts merge_mask_overlap, default 0.5; see
+    microsam.segment_usamy).
 
     CHANGED: previously returned a tuple whose length and order depended on
     return_instances/return_detections. Detections are always returned, and
@@ -358,7 +360,7 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
                                                     return_instances=return_instances, **kwargs)
     info = pd.DataFrame([dict(img_id=i, **r) for i, rs in enumerate(rows) for r in rs],
                         columns=['img_id', 'label', 'class_id', 'class_name', 'yolo_confidence',
-                                 'sam_predicted_iou', 'nmm_group_size'])
+                                 'sam_predicted_iou', 'nmm_group_size', 'n_merged'])
     extra = {'records': records} if return_instances else {}
     return SegResult(labeled=labeled, detections=imgs_detect, extra=extra, method='usamy',
                      info=info)

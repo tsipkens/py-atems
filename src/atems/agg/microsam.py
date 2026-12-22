@@ -45,6 +45,10 @@ class GuidedOptions:
     # 100% allows at most a 2:1 area ratio; None disables the size guard.
     nmm_max_size_difference_pct: float | None = 100.0
     preserve_contained_boxes: bool = False
+    # Merge SAM masks sharing at least this fraction of the smaller mask into one
+    # aggregate (overlapping YOLO boxes on one aggregate). None disables merging,
+    # so later masks overwrite earlier ones where they overlap.
+    merge_mask_overlap: float | None = 0.50
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,9 @@ def _options(cls, opts):
         limit = result.nmm_max_size_difference_pct
         if limit is not None and (not np.isfinite(limit) or limit < 0):
             raise ValueError("nmm_max_size_difference_pct must be finite and nonnegative, or None.")
+        merge = result.merge_mask_overlap
+        if merge is not None and not 0 < merge <= 1:
+            raise ValueError("merge_mask_overlap must be in (0, 1], or None.")
     return result
 
 
@@ -347,8 +354,16 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
     imgs_detect is the list returned by detect.detect_yolo(imgs). Returns
     (imgs_labeled, rows, records): instance label images; per image, one dict
     per label (label, class_id, class_name, yolo_confidence, sam_predicted_iou,
-    nmm_group_size); and, with return_instances=True, per-image records of every
-    prompt (else None).
+    nmm_group_size, n_merged); and, with return_instances=True, per-image
+    records of every prompt (else None).
+
+    SAM masks that share at least opts.merge_mask_overlap of the smaller mask
+    (default 0.5; None disables) become one label for their union, as several
+    YOLO boxes on one aggregate otherwise split it where the later mask
+    overwrites the earlier. The row of a merged label is that of the member
+    with the largest mask, and n_merged counts the members (1 = not merged).
+    In the records, that member holds the union mask; the others keep their
+    own mask with status 'merged' and the shared label.
 
     CHANGED: imgs_labeled is now an int32 image where each accepted instance
     has its own label (later instances overwrite overlaps). Previously
@@ -379,30 +394,43 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
                 opts.nmm_max_size_difference_pct)
         else:
             sizes = np.ones(len(boxes), dtype=np.int32)
-        labeled = np.zeros(shape, dtype=np.int32)
-        image_records, image_rows = [], []
-        next_label = 1  # a counter, so a label is never reused (labeled.max() + 1
-                        # could repeat one after an instance was fully overwritten)
         if len(boxes):
             if segmenter is None:
                 segmenter = MicroSAM(checkpoint, model_type, device)
             segmenter.begin_image()
+        prompts = []  # one per box: (row, mask, record extras)
         for box, score, class_id, size in zip(boxes, scores, det_classes, sizes):
             mask, sam_score, mode, status = _segment_aggregate(segmenter, rgb, box, opts)
             row = {"label": 0, "class_id": int(class_id), "class_name": names[int(class_id)],
                    "yolo_confidence": float(score), "sam_predicted_iou": sam_score,
-                   "nmm_group_size": int(size)}
-            if mask.any():
-                row["label"] = next_label
-                next_label += 1
-                labeled[mask] = row["label"]
-                image_rows.append(row)
-            if return_instances:
-                crop, crop_box = crop_mask(mask)
-                image_records.append(dict(row, mask=crop, crop_box=crop_box, box=box.copy(),
-                                          sam_window_mode=mode, status=status))
+                   "nmm_group_size": int(size), "n_merged": 0}
+            prompts.append((row, mask, dict(box=box.copy(), sam_window_mode=mode, status=status)))
+
+        # Masks that share most of the smaller one are parts of one aggregate (YOLO
+        # boxes on the same aggregate that NMM kept apart): one label for their union.
+        accepted = [k for k, (_, mask, _) in enumerate(prompts) if mask.any()]
+        groups = merge_groups([prompts[k][1] for k in accepted], opts.merge_mask_overlap)
+        labeled = np.zeros(shape, dtype=np.int32)
+        image_rows = []
+        for label, group in enumerate(groups, start=1):  # in order of first prompt
+            members = [accepted[g] for g in group]
+            union = np.logical_or.reduce([prompts[k][1] for k in members])
+            # The row describes the member with the largest mask.
+            lead = max(members, key=lambda k: int(prompts[k][1].sum()))
+            for k in members:
+                prompts[k][0].update(label=label, n_merged=len(members))
+                if k != lead:
+                    prompts[k][2]["status"] = "merged"
+            prompts[lead] = (prompts[lead][0], union, prompts[lead][2])
+            labeled[union] = label  # later groups still overwrite smaller overlaps
+            image_rows.append(prompts[lead][0])
         labels.append(labeled)
         rows.append(image_rows)
+        image_records = []
+        if return_instances:
+            for row, mask, extras in prompts:
+                crop, crop_box = crop_mask(mask)
+                image_records.append(dict(row, mask=crop, crop_box=crop_box, **extras))
         records.append(image_records)
     print("DONE.\n")
     return labels, rows, (records if return_instances else None)
@@ -447,6 +475,34 @@ def segment_standalone(imgs, pixsizes=None, *, checkpoint=None, model_type="vit_
         binaries.append(binary)
         records.append(image_records)
     return (binaries, records) if return_instances else binaries
+
+
+def merge_groups(masks, threshold):
+    """
+    Group full-size boolean masks that overlap: masks i and j join when they
+    share at least `threshold` of the smaller mask's area (transitively).
+    Returns lists of indices into masks, ordered by first index; threshold=None
+    gives one group per mask.
+    """
+    parent = list(range(len(masks)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    if threshold is not None and len(masks) > 1:
+        areas = [int(m.sum()) for m in masks]
+        for i in range(len(masks)):
+            for j in range(i + 1, len(masks)):
+                shared = int(np.count_nonzero(masks[i] & masks[j]))
+                if shared and shared >= threshold * min(areas[i], areas[j]):
+                    parent[root(j)] = root(i)
+    groups = {}
+    for i in range(len(masks)):
+        groups.setdefault(root(i), []).append(i)
+    return sorted(groups.values(), key=lambda g: g[0])
 
 
 # Geometry and component filtering retained from the supplied workflow.

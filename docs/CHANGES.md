@@ -841,3 +841,29 @@ positions, so rows stay matched after filtering, concatenating, saving and loadi
   loaders do.
 - Missing text in the tables is NaN (pandas' convention) in memory and after loading;
   `aggs.fnames` still gives `None` for unknown names.
+
+---
+
+## 17. `seg_usamy`: overlapping SAM masks are merged
+
+YOLO sometimes puts a second box on a lobe of an aggregate. Both boxes survive NMM when
+they differ in size or the small box sticks out of the large one. SAM then returns two
+overlapping masks. Previously the later mask overwrote the earlier one where they
+overlapped, so one aggregate was split into two labels. One label could also be left as a
+fragment of its mask: in `Case4_D8_007` with `detectV9`, 62% of one mask was overwritten
+and only 38% was measured.
+
+- **Changed values.** `microsam.segment_usamy` (and so `agg.seg_usamy`) now gives one label
+  to the union of masks that share at least `merge_mask_overlap` of the smaller mask (new
+  option, default `0.5`, also in `config/usamy.yaml`; `None` restores the old behaviour).
+  Merging is transitive, and smaller overlaps are still resolved by order. Labels are
+  numbered in order of the first box in each group, so images without merges get the same
+  labels as before.
+- **The row of a merged aggregate** (class, YOLO confidence, SAM score) is that of the member
+  with the largest mask. A new info column, **`n_merged`**, counts the members (1 = not
+  merged, 0 in records of rejected prompts). It becomes a column of `aggs.df`.
+- **Records** (`return_instances=True`): that member's record holds the union mask. The
+  other members keep their own mask, with `status='merged'` and the shared `label`, so
+  plotting and table code skip them like other non-accepted records.
+- `microsam.merge_groups(masks, threshold)` returns the groups. It is used by
+  `segment_usamy` and can be used on its own.
