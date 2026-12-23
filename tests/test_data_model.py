@@ -157,10 +157,12 @@ def test_match_names():
     assert match_names(['d/b.tif', 'd/a.tif'], ['d/a.tif', 'd/b.tif']) == [1, 0]
     assert match_names(['a.dm3', 'c'], ['x/c.png', 'y/b.png', 'x/a.png']) == [2, 0]  # stems
     assert match_names(['d/a.tif'], ['d/a.tif', 'd/b.tif']) == [0]       # subset
-    with pytest.raises(ValueError, match="no entry for 1 image"):
-        match_names(['d/a.tif', 'd/z.tif'], ['d/a.tif', 'd/b.tif'])
-    with pytest.raises(ValueError, match='repeat'):
-        match_names(['p/a.tif'], ['d1/a.tif', 'd2/a.tif'])
+    from atems.utils import NameMismatchWarning
+    with pytest.warns(NameMismatchWarning, match=r'(?s)No entry for 1: z\.tif.*names not among '
+                                                 r'the images \(1\): b\.tif.*by position'):
+        assert match_names(['d/a.tif', 'd/z.tif'], ['d/a.tif', 'd/b.tif']) is None
+    with pytest.warns(NameMismatchWarning, match=r'(?s)repeat.*a\.tif.*counts differ \(1 vs 2\)'):
+        assert match_names(['p/a.tif'], ['d1/a.tif', 'd2/a.tif']) is None
     assert match_names(['d2/a.tif'], ['d1/a.tif', 'd2/a.tif']) == [1]    # full path still works
 
 
@@ -192,8 +194,14 @@ def test_aggs_matches_masks_and_images_by_name():
     assert [im[0, 0] for im in b.imgs] == [2, 0] and b['class_name'].tolist() == ['c', 'a']
     c = agg.Aggs(seg, 1.0, imgs, verbose=False)  # fnames from the images
     assert c.fnames == fns and c.num_pixels.tolist() == [100, 200, 300]
-    with pytest.raises(ValueError, match='no entry'):
-        agg.Aggs(seg, 1.0, imgs, ['d/a.tif', 'd/z.tif'], verbose=False)
+    from atems.utils import NameMismatchWarning
+    with pytest.warns(NameMismatchWarning, match=r'(?s)masks: .*No entry for 1: z\.tif'), \
+            pytest.warns(NameMismatchWarning, match=r'(?s)imgs: .*No entry for 1: z\.tif'):
+        w = agg.Aggs(seg, 1.0, imgs, ['d/a.tif', 'd/b.tif', 'd/z.tif'], verbose=False)
+    assert w.num_pixels.tolist() == [300, 200, 100]  # paired by position
+    with pytest.warns(NameMismatchWarning, match='counts differ'), \
+            pytest.raises(ValueError, match='2 fnames for 3 masks'):
+        agg.Aggs(seg, 1.0, None, ['d/a.tif', 'd/z.tif'], verbose=False)
 
     # without names: by position, as before (and lengths are checked)
     d = agg.Aggs(agg.SegResult(labeled=labs[::-1]), 1.0, list(imgs), fns, verbose=False)
@@ -242,8 +250,9 @@ def test_particles_matched_by_name():
     assert new.primaries[['image_id', 'label']].values.tolist() == [['b', 1]]
     assert by_img_id({'b': 1, 0: 2}, 2, image_ids=a.image_ids) == {1: 1, 0: 2}
     assert by_img_id({'b.tif': 1}, 2, fnames=a.fnames) == {1: 1}
-    with pytest.raises(KeyError, match="'z'"):
-        a._by_img_id({'z': 1}, 'particles')
+    from atems.utils import NameMismatchWarning
+    with pytest.warns(NameMismatchWarning, match=r'(?s)1 key\(s\).*skipped: z.*image_ids: a, b'):
+        assert a._by_img_id({'z': 1, 'a': 2}, 'particles') == {0: 2}
     seg.fnames = None  # without names: by position, so the length must match
     with pytest.raises(ValueError, match='1 entries for 2 images'):
         pp.usamy(a, particles=seg)

@@ -100,12 +100,47 @@ def _name_keys(fnames, how):
     return [os.path.normcase(os.path.splitext(os.path.basename(str(f)))[0]) for f in fnames]
 
 
+class NameMismatchWarning(UserWarning):
+    """File names could not be matched; entries were paired by position instead."""
+
+
+_PKG_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def warn_user(msg, category=UserWarning):
+    """Warn at the first caller outside atems (Python 3.12+), else one level up."""
+    import sys
+    import warnings
+    if sys.version_info >= (3, 12):
+        warnings.warn(msg, category, skip_file_prefixes=(_PKG_DIR,))
+    else:
+        warnings.warn(msg, category, stacklevel=3)
+
+
+def _examples(names, k=5):
+    out = [os.path.basename(f) for f in names[:k]]
+    return ', '.join(out) + (f', ... ({len(names)} in all)' if len(names) > k else '')
+
+
+def _repeats(keys, names):
+    seen, rep = {}, []
+    for k, f in zip(keys, names):
+        if k in seen:
+            rep += [seen[k], f] if seen[k] not in rep else [f]
+        seen.setdefault(k, f)
+    return rep
+
+
 def match_names(want, have, what='images'):
     """
     Position in `have` of each file name in `want`, matched by full path, else
     by file stem (name without folder or extension; case-insensitive on
-    Windows). None if `have` already lists `want` in order. ValueError if a
-    name is missing or a stem repeats.
+    Windows). None if `have` already lists `want` in order.
+
+    If the names cannot be matched (a name in `want` is missing from `have`,
+    or a stem repeats and the full paths differ), a NameMismatchWarning says
+    which names and None is returned, so the caller pairs by position (the
+    behaviour without names).
     """
     want, have = [str(f) for f in want], [str(f) for f in have]
     if want == have:
@@ -116,13 +151,27 @@ def match_names(want, have, what='images'):
         if len(pos) == len(h) and len(set(w)) == len(w) and all(k in pos for k in w):
             idx = [pos[k] for k in w]
             return None if idx == list(range(len(have))) else idx
-    stems = set(_name_keys(have, 'stem'))
-    missing = [f for f, k in zip(want, _name_keys(want, 'stem')) if k not in stems]
+    w, h = _name_keys(want, 'stem'), _name_keys(have, 'stem')
+    hs, ws = set(h), set(w)
+    missing = [f for f, k in zip(want, w) if k not in hs]
+    unused = [f for f, k in zip(have, h) if k not in ws]
+    lines = [f'{what}: could not match {len(want)} image name(s) to {len(have)} entries '
+             'by file name (full path, else file stem).']
     if missing:
-        raise ValueError(f'{what}: no entry for {len(missing)} image(s), e.g. '
-                         f'{[os.path.basename(f) for f in missing[:3]]} (matched by file name).')
-    raise ValueError(f'{what}: file names repeat in different folders, so they cannot be '
-                     'matched by name; pass the same file list to both.')
+        lines.append(f'  No entry for {len(missing)}: {_examples(missing)}.')
+    if unused and missing:
+        lines.append(f'  Entries with names not among the images ({len(unused)}): {_examples(unused)}.')
+    rep_w, rep_h = _repeats(w, want), _repeats(h, have)
+    if rep_w or rep_h:
+        lines.append(f'  File names repeat in different folders: {_examples(rep_w or rep_h)}.')
+    if len(want) == len(have):
+        lines.append('  Pairing them by position instead (as without names); check that both '
+                     'lists are in the same order.')
+    else:
+        lines.append(f'  Pairing by position instead, but the counts differ ({len(want)} vs '
+                     f'{len(have)}), so that may fail.')
+    warn_user('\n'.join(lines), NameMismatchWarning)
+    return None
 
 
 def _taken(items, idx, i):
@@ -198,7 +247,8 @@ def by_img_id(x, n, name='particles', *, image_ids=None, fnames=None, field='par
                  names (it may then cover only some of the images), else by
                  position.
       dict       {img_id: entry} (int keys) or {image_id: entry} (str keys,
-                 image_ids or file stems).
+                 image_ids or file stems; unknown ones are skipped with a
+                 NameMismatchWarning).
       list       one entry per image (n images), by position.
     """
     if type(x).__name__ == 'SegResult':
@@ -213,15 +263,28 @@ def by_img_id(x, n, name='particles', *, image_ids=None, fnames=None, field='par
             if pos is not None:
                 return {p: v for p, v in zip(pos, x) if v is not None}
     if isinstance(x, dict):
-        return {_key_pos(k, image_ids, fnames, name): v for k, v in x.items() if v is not None}
+        out, unknown = {}, []
+        for k, v in x.items():
+            p = _key_pos(k, image_ids, fnames)
+            if p is None:
+                unknown.append(str(k))
+            elif v is not None:
+                out[p] = v
+        if unknown:
+            ids = list(image_ids or [])
+            warn_user(f'{name}: {len(unknown)} key(s) match no image_id or file name and were '
+                      f'skipped: {_examples(unknown)}.'
+                      + (f'\n  Known image_ids: {_examples(ids)}.' if ids else ''),
+                      NameMismatchWarning)
+        return out
     x = list(x)
     if len(x) != n:
         raise ValueError(f'{name}: {len(x)} entries for {n} images (give one per img_id).')
     return {i: v for i, v in enumerate(x) if v is not None}
 
 
-def _key_pos(k, image_ids, fnames, name):
-    """A dict key -> img_id: ints are positions, strings are image_ids or file stems."""
+def _key_pos(k, image_ids, fnames):
+    """A dict key -> img_id: ints are positions, strings are image_ids or file stems (None if unknown)."""
     if not isinstance(k, str):
         return int(k)
     ids = list(image_ids or [])
@@ -229,9 +292,7 @@ def _key_pos(k, image_ids, fnames, name):
         return ids.index(k)
     stems = _name_keys([f or '' for f in fnames or []], 'stem')
     key = _name_keys([k], 'stem')[0]
-    if stems.count(key) == 1:
-        return stems.index(key)
-    raise KeyError(f'{name}: no image with image_id or file name {k!r}.')
+    return stems.index(key) if stems.count(key) == 1 else None
 
 
 def per_image(x, n, name):

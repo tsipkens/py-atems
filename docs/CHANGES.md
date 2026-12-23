@@ -991,8 +991,12 @@ already linked by `image_id` (section 16.3).
   - The masks (with their `info` columns and YOLO detections) and the images are put in
     the order of `fnames`. They may also cover more images than `fnames`, so
     `agg.Aggs(seg, ps, imgs, fnames=fns[:3])` takes the first three images.
-  - A name with no match raises a `ValueError`, as do stems that repeat across folders
-    when the full paths differ.
+  - If the names cannot be matched (a name with no entry, or stems that repeat across
+    folders when the full paths differ), an `atems.utils.NameMismatchWarning` lists the
+    unmatched names and the entries with other names, and they are paired by position, as
+    without names. If the counts also differ, the length check below then fails. Silence
+    or escalate it with the `warnings` module, e.g.
+    `warnings.simplefilter('error', NameMismatchWarning)`.
   - Without `fnames`, the names the images (or else the masks) carry are used, so
     `image_ids` are file stems instead of `img_0000`, ...
   - `pixsizes` are taken to be in the order of `fnames`, as the loaders return them.
@@ -1000,7 +1004,8 @@ already linked by `image_id` (section 16.3).
     failed later or went unnoticed).
 - **Per-image inputs** (`utils.by_img_id`): a `SegResult` with names is matched to the
   `Aggs` images by name and may cover only some of them. Dicts may be keyed by `image_id`
-  or file stem (strings) as well as by `img_id` (ints). This applies to `pp.usamy`
+  or file stem (strings) as well as by `img_id` (ints); unknown string keys are skipped
+  with a `NameMismatchWarning`. This applies to `pp.usamy`
   (`particles=`, `detections=`), `aggs.view(primaries=)` and `match_detects_to_aggs`.
   `atems.view(imgs, seg, primaries=)` matches the same way when the images have names
   (or are file paths). There, names now default to the images' file stems.

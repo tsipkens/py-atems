@@ -178,7 +178,8 @@ class Aggs(LegacyAggsMixin):
         file names, and the seg_* methods copy them to the SegResult
         (.fnames). When the masks or imgs carry names, they are matched to
         fnames by name (full path, else file stem): they may be in another
-        order or cover more images, and a missing name raises a ValueError.
+        order or cover more images. If names cannot be matched, a
+        NameMismatchWarning lists them and they are paired by position.
         Without names (plain lists, older SegResults) they are matched by
         position, as before.
         """
