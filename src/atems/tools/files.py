@@ -14,7 +14,7 @@ import cv2
 import pandas as pd
 from PIL import Image
 
-from ..utils import lazy_map
+from ..utils import lazy_map, with_names
 from .progress import tqdm2, textdone
 from .image import overlay_scale, draw_yolo_detections
 
@@ -23,7 +23,11 @@ DM_EXT = ('.dm3', '.dm4')
 
 
 class ImageSet(NamedTuple):
-    """Return type of the image loaders; unpacks as imgs, pixsizes, fnames = ..."""
+    """
+    Return type of the image loaders; unpacks as imgs, pixsizes, fnames = ...
+    imgs also holds the file names (imgs.fnames: an ImageList or LazyList), so
+    segmentation results can be matched to the images by name.
+    """
     imgs: list          # 2D uint8 images
     pixsizes: np.ndarray  # nm/pixel (NaN if unknown)
     fnames: list        # file paths
@@ -114,14 +118,14 @@ def load_imgs(fd=None, n=None, detect=False, lazy=False):
                              '(footer OCR reads every image).')
         pixsizes = load_pixsizes(fd, filenames=fns) if detect else np.full(len(fns), np.nan)
         print(f'{len(fns)} images, read on access.\n')
-        return ImageSet(lazy_map(read_image, fns), np.asarray(pixsizes, float), fns)
+        return ImageSet(lazy_map(read_image, fns, fnames=fns), np.asarray(pixsizes, float), fns)
 
     with ThreadPoolExecutor() as ex:
         raw = list(tqdm2(ex.map(_read_gray, fns), total=len(fns)))
     textdone()
 
     if not detect:
-        return ImageSet(raw, np.full(len(raw), np.nan), fns)
+        return ImageSet(with_names(raw, fns), np.full(len(raw), np.nan), fns)
 
     Imgs = [{'fname': f, 'raw': r} for f, r in zip(fns, raw)]
     if fd is not None and os.path.exists(os.path.join(fd, 'pixsizes.csv')):
@@ -136,7 +140,7 @@ def load_imgs(fd=None, n=None, detect=False, lazy=False):
             for img in Imgs:
                 img['cropped'], img['pixsize'] = img['raw'], np.nan
 
-    return ImageSet([i['cropped'] for i in Imgs],
+    return ImageSet(with_names([i['cropped'] for i in Imgs], fns),
                     np.array([i.get('pixsize', np.nan) for i in Imgs], dtype=float), fns)
 
 
@@ -239,7 +243,7 @@ def load_dm(fd, n=None, to_scale=True, lazy=False):
     if lazy:
         paths = [os.path.join(fd, f) for f in loaded]
         imgs = lazy_map(partial(_dm_image, to_scale=to_scale), paths)
-    return ImageSet(imgs, np.asarray(pixsizes, dtype=float), loaded)
+    return ImageSet(with_names(imgs, loaded), np.asarray(pixsizes, dtype=float), loaded)
 
 
 def _dm_image(path, to_scale=True):
@@ -400,7 +404,7 @@ def load_microscopy_images(fd):
         imgs += i; pixsizes += list(p); filenames += [str(folder / name) for name in f]
     if not imgs:
         raise ValueError(f'No supported images found in {folder}')
-    return ImageSet(imgs, np.asarray(pixsizes, dtype=float), filenames)
+    return ImageSet(with_names(imgs, filenames), np.asarray(pixsizes, dtype=float), filenames)
 
 
 def read_images(fd):

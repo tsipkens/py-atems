@@ -98,11 +98,12 @@ def for_image(spec, agg_mask=None):
     return out
 
 
-def normalize(primaries, n):
+def normalize(primaries, n, fnames=None):
     """
     primaries -> {name: list of n per-image inputs}. Accepts a dict {name: source}
-    or a single source; a source is a SegResult with extra['particles'] (uSAMY),
-    a list with one entry per image or {image index: entry}.
+    or a single source; a source is a SegResult with extra['particles'] (uSAMY;
+    matched to fnames by file name if both have names), a list with one entry
+    per image, {image index: entry} or {file stem: entry} (with fnames).
     """
     from ..utils import by_img_id
     if primaries is None:
@@ -111,7 +112,7 @@ def normalize(primaries, n):
         primaries = {default_name(primaries): primaries}
     out = {}
     for name, src in primaries.items():
-        src = by_img_id(src, n, f'primaries[{name!r}]')
+        src = by_img_id(src, n, f'primaries[{name!r}]', fnames=fnames)
         out[str(name)] = [src.get(i) for i in range(n)]
     return out
 

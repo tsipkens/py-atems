@@ -1,13 +1,14 @@
 """SegResult: the common return type of the agg.seg_* and pp.seg_* methods."""
 
-from functools import partial
+from functools import partial, wraps
 
 import cv2
 import numpy as np
 import pandas as pd
 from scipy import ndimage
 
-from ..utils import LazyList
+from ..utils import LazyList, names_of
+from .tables import make_image_ids
 
 GEOMETRY = ['img_id', 'label', 'area_px', 'x1', 'y1', 'x2', 'y2']
 
@@ -59,12 +60,17 @@ class SegResult:
                  usamy/microsam 'records' (return_instances=True); pp.seg_usamy
                  'particles'.
     method     : name of the method.
+    fnames     : source file of each image (from the images of tools.load_imgs /
+                 load_dm, or seg_*(..., fnames=)), or None. agg.Aggs and
+                 pp.usamy use it to match entries to images by file name
+                 (position if None). image_ids gives the matching Aggs keys.
 
     agg.Aggs(seg, pixsizes, imgs, fnames) accepts a SegResult directly.
     """
+    fnames = None  # (also for pickles from before fnames)
 
     def __init__(self, binary=None, labeled=None, detections=None, extra=None, method='',
-                 info=None):
+                 info=None, fnames=None):
         if binary is None and labeled is None:
             raise ValueError('Give binary masks or label images.')
         self.is_instance = labeled is not None
@@ -74,6 +80,12 @@ class SegResult:
             (binary if isinstance(binary, LazyList) else list(binary))
         self.detections, self.extra, self.method = detections, extra or {}, method
         self.info, self._instances = info, None
+        self.fnames = None if fnames is None else list(fnames)
+
+    @property
+    def image_ids(self):
+        """Image keys from fnames (as in agg.Aggs.images), or None without names."""
+        return None if self.fnames is None else make_image_ids(self.fnames, len(self))
 
     @property
     def labeled(self):
@@ -124,6 +136,8 @@ class SegResult:
 
     def __repr__(self):
         parts = [f'{len(self)} images', 'labeled' if self.is_instance else 'binary']
+        if self.fnames is not None:
+            parts.append('named')
         if self.info is not None:
             parts.append('info=' + ','.join(c for c in self.info.columns
                                             if c not in ('img_id', 'label')))
@@ -132,3 +146,21 @@ class SegResult:
         if self.extra:
             parts.append('extra=' + ','.join(self.extra))
         return f"SegResult({self.method or '?'}: {', '.join(parts)})"
+
+
+def named(seg_fn):
+    """
+    Decorator for the seg_* methods: the SegResult gets the file names of the
+    images (imgs.fnames, as tools.load_imgs/load_dm give them, or an explicit
+    fnames= keyword), so it can be matched to images by name.
+    """
+    @wraps(seg_fn)
+    def wrapper(imgs, *args, fnames=None, **kwargs):
+        res = seg_fn(imgs, *args, **kwargs)
+        names = list(fnames) if fnames is not None else names_of(imgs)
+        if names is not None:
+            if len(names) != len(res):
+                raise ValueError(f'fnames: {len(names)} names for {len(res)} images.')
+            res.fnames = names
+        return res
+    return wrapper

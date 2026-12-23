@@ -31,6 +31,7 @@ import numpy as np
 
 from . import convert as cv
 from . import primaries as ppx
+from ..utils import names_of, match_names, take
 
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
 DEFAULT_CACHE = os.path.join(tempfile.gettempdir(), 'atems_viewer_cache')
@@ -560,8 +561,18 @@ def view(images, masks=None, *, pixsizes=None, names=None, ids=None, flags_path=
         fd = os.fspath(images)
         images = sorted(os.path.join(fd, f) for f in os.listdir(fd)
                         if f.lower().endswith(IMAGE_EXT))
+    # File names of the images (from the loaders, or the paths themselves), used
+    # to match a named SegResult and primaries by name instead of position.
+    img_names = names_of(images)
+    if img_names is None and isinstance(images, (list, tuple)) and images and \
+            all(isinstance(f, (str, os.PathLike)) for f in images):
+        img_names = [os.fspath(f) for f in images]
+    names = img_names if names is None else names
     if type(masks).__name__ == 'SegResult':
-        masks = masks.labeled if masks.is_instance else masks.binary
+        idx = match_names(img_names, masks.fnames, 'masks') if img_names and masks.fnames else None
+        masks = take(masks.labeled if masks.is_instance else masks.binary, idx)
+    if primaries is not None and img_names:
+        primaries = ppx.normalize(primaries, len(images), fnames=img_names)
     if isinstance(images, np.ndarray) and images.ndim == 2:
         images, masks = [images], (None if masks is None else [masks])
     images = list(images)

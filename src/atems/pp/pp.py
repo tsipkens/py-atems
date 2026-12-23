@@ -25,7 +25,7 @@ from .. import tools
 from ..tools.progress import tqdm2 as tqdm, textdone
 from ..paths import CONFIG_DIR
 from ..utils import as_list, by_img_id
-from ..agg.result import SegResult
+from ..agg.result import SegResult, named
 from ..agg import tables as tb
 
 
@@ -63,6 +63,7 @@ def _filter_pp_to_aggregates(detections, aggregate_masks):
     return filtered
 
 
+@named
 def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
                  yolo_opts=None, checkpoint=None, device=None, opts=None,
                  segmenter=None, aggregate_masks=None):
@@ -82,8 +83,10 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
     exploratory runs and don't mix results with and without it.
 
     Returns a SegResult: .binary (union of particle masks per image),
-    .detections (the detections actually segmented) and .extra['particles']
-    (per-image lists of particle records with diameters).
+    .detections (the detections actually segmented), .extra['particles']
+    (per-image lists of particle records with diameters) and .fnames (the
+    images' file names, or fnames=; pp.usamy(aggs, particles=seg) matches
+    them to the images of aggs by name).
 
     CHANGED: previously returned a tuple whose length depended on
     return_particles/return_detections. Particle records and detections are
@@ -130,10 +133,13 @@ def summarize_primaries(aggs, method, stat='mean', min_n=1):
 
 
 def _pp_detections(aggs, detections):
-    """PP detections (aggs.detections-style table, list or {img_id: dict}) -> {img_id: dict}."""
+    """
+    PP detections (aggs.detections-style table, SegResult, list, {img_id: dict}
+    or {image_id: dict}) -> {img_id: dict}.
+    """
     if isinstance(detections, pd.DataFrame):
         return dict(enumerate(tb.detection_dicts(detections, aggs.image_ids, 'primary')))
-    return by_img_id(detections, len(aggs.labels), 'detections')
+    return aggs._by_img_id(detections, 'detections', field='detections')
 
 
 def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
@@ -142,10 +148,12 @@ def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
     of aggs. Returns a new Aggs, like the other pp methods.
 
     particles  : existing uSAMY results to use instead of segmenting (a
-                 SegResult from pp.seg_usamy, a list of records per img_id
-                 or {img_id: records}).
+                 SegResult from pp.seg_usamy, matched by file name if it has
+                 .fnames, else by position; a list of records per img_id;
+                 {img_id: records} or {image_id: records}).
     detections : PP detections to reuse, skipping YOLO: aggs.detections (rows of
-                 kind 'primary'), a list per img_id or {img_id: det}.
+                 kind 'primary'), a list per img_id, {img_id: det} or
+                 {image_id: det}.
     min_n      : minimum particles per aggregate for dp_usamy.
     **seg_opts : passed to pp.seg_usamy (yolo_opts, device, checkpoint, opts,
                  segmenter), e.g. **config.USAMY_PP. opts={'shared_windows':
@@ -187,8 +195,8 @@ def usamy(aggs, particles=None, *, detections=None, min_n=1, **seg_opts):
         if seg_opts:
             raise TypeError(f'pp.usamy: {sorted(seg_opts)} are only used without particles=.')
         if isinstance(particles, SegResult) and detections is None and particles.detections:
-            detections = particles.detections
-        records = by_img_id(particles, len(aggs.labels), 'particles')
+            detections = particles  # its .detections, matched like its particles
+        records = aggs._by_img_id(particles, 'particles')
         if detections is not None:
             detections = _pp_detections(aggs, detections)
 

@@ -99,7 +99,15 @@ Images can be in their original subfolders or all in one folder.
 **`SegResult`** is returned by every `agg.seg_*`. It holds per-image instance label images
 (`.labeled`) and masks (`.binary`; either one is derived from the other when used),
 `.instances` (one row per instance: `img_id`, `label`, box, area, plus the method's
-`.info` columns such as the YOLO class) and `.detections` (YOLO boxes).
+`.info` columns such as the YOLO class), `.detections` (YOLO boxes) and `.fnames`.
+
+**Matching by file name.** The images from `tools.load_imgs` / `load_dm` carry their file
+names (`imgs.fnames`), and each `seg_*` copies them to `seg.fnames`. `agg.Aggs(seg,
+pixsizes, imgs, fnames)` then matches masks and images to `fnames` by name (full path,
+else file stem), so a different order or a superset still pairs correctly, and a missing
+name raises an error. `pp.usamy(particles=seg)` and `aggs.view(primaries=seg)` match the
+same way. Results without names (plain lists, slices like `imgs[:5]`) are matched by
+position.
 
 **`Aggs`** is a set of tables linked by stable keys, plus one label image per image:
 

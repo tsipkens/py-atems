@@ -4,6 +4,10 @@ Aggregate segmentation methods. Each seg_* function takes a list of images
 interface: .labeled (instance labels), .binary, .instances (one row per
 instance); .info, .detections and .extra hold method-specific outputs.
 
+Each seg_* also takes fnames= (one per image; default: the names the images
+carry from tools.load_imgs/load_dm) and stores them in .fnames, so agg.Aggs
+can match the masks to images by file name.
+
 CHANGED: previously each method returned a different tuple/list (old
 signatures: atems.legacy).
 """
@@ -27,7 +31,7 @@ except ImportError:
 from .. import tools
 from ..utils import as_list, per_image, LazyList
 from ..tools.progress import tqdm2 as tqdm
-from .result import SegResult
+from .result import SegResult, named
 
 # sklearn's KMeans warns (via threadpoolctl) when Intel and LLVM OpenMP are both
 # loaded, e.g. MKL numpy/torch + sklearn. The conflict it describes is a Linux
@@ -222,6 +226,7 @@ def _kmeans_one(img, pixsize, opts, seed=42, keep_features=False, n_sample=200_0
     return img_binary, img_kmeans, features
 
 
+@named
 def seg_kmeans(imgs: list, pixsizes: list, v: str = 'default', keep_features=False,
                n_sample=200_000, n_jobs=None):
     """
@@ -265,6 +270,7 @@ def seg_kmeans(imgs: list, pixsizes: list, v: str = 'default', keep_features=Fal
     return SegResult([o[0] for o in out], extra=extra, method=f'kmeans.{v}')
 
 
+@named
 def seg_otsu(imgs, pixsizes=None, *args, n_jobs=None):
     """
     Otsu thresholding + rolling_ball_double. Returns a SegResult.
@@ -287,6 +293,7 @@ def seg_otsu(imgs, pixsizes=None, *args, n_jobs=None):
     return SegResult(img_binary, method='otsu')
 
 
+@named
 def seg_sam2(imgs, pixsizes=None, *args):
     """
     SAM2 via a subprocess (keeps matplotlib/Jupyter stable); see
@@ -294,7 +301,7 @@ def seg_sam2(imgs, pixsizes=None, *args):
     """
     import io, pickle, subprocess, sys
     buffer = io.BytesIO()
-    pickle.dump(imgs, buffer)
+    pickle.dump([np.asarray(im) for im in as_list(imgs)], buffer)  # plain arrays for the subprocess
 
     print('Running SAM2 subprocess (this could take a while) ...')
     process = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__),
@@ -307,6 +314,7 @@ def seg_sam2(imgs, pixsizes=None, *args):
     return SegResult(list(imgs_binary), method='sam2')
 
 
+@named
 def seg_microsam(imgs, pixsizes=None, *, return_instances=False, **kwargs):
     """
     Standalone aggregate MicroSAM segmentation (see agg.microsam).
@@ -330,6 +338,7 @@ def seg_microsam(imgs, pixsizes=None, *, return_instances=False, **kwargs):
                      info=pd.DataFrame(info, columns=['img_id', 'label', 'instance_id']))
 
 
+@named
 def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
               yolo_opts=None, return_instances=False, **kwargs):
     """
@@ -366,6 +375,7 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect=None, *,
                      info=info)
 
 
+@named
 def seg_carboseg(imgs, pixsizes=None, opts=None):
     """
     CNN segmentation (carboseg ONNX classifier) + rolling-ball transform.
@@ -387,6 +397,7 @@ def seg_carboseg(imgs, pixsizes=None, opts=None):
 
 
 
+@named
 def seg_circles(imgs, pixsizes=None, maxRadius=200):
     """Dark circular particles via the Hough transform (one mask per image)."""
     imgs_binary = []

@@ -17,6 +17,7 @@ seg = agg.seg_usamy(imgs, pixsizes, yolo_opts=config.YOLO, device=config.DEVICE,
 
 aggs = agg.Aggs(seg, pixsizes, imgs, fns)  # uses seg.labeled
 aggs.show()
+plt.show()
 
 # Primary particles inside the aggregates: adds dp_usamy, dp_std_usamy, n_pp_usamy
 # and keeps the particles in aggs.primaries (one row each; aggs.particles('usamy')).

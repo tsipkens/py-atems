@@ -967,3 +967,47 @@ about 0.9 s per particle on a GTX 1650 Ti.
   Batches of 4 or more run out of memory.
 - `working/compare_shared_windows.py` (gitignored) repeats the comparison for a workspace
   that has `aggs` and `seg_pp`.
+
+---
+
+## 21. Masks and images matched by file name
+
+Previously, `agg.Aggs(seg, pixsizes, imgs, fnames)` paired the masks, images, file names and
+pixel sizes by list position. If `seg` came from a different or reordered image list, masks
+were silently attached to the wrong images. The same held for the per-image results
+passed to `pp.usamy(particles=, detections=)`, `aggs.view(primaries=)`,
+`match_detects_to_aggs` and `atems.view(imgs, seg)`. Inside an `Aggs`, the tables were
+already linked by `image_id` (section 16.3).
+
+- **Images carry their file names.** `tools.load_imgs`, `load_dm` and
+  `load_microscopy_images` return `imgs` as an `ImageList` (a `list` with `.fnames`), or a
+  `LazyList` with `.fnames`. `ImageSet` still unpacks as `imgs, pixsizes, fnames`.
+- **Every `seg_*` records them** in the new `SegResult.fnames` (taken from the images, or
+  from an explicit `fnames=` keyword). `seg.image_ids` gives the matching `Aggs` keys.
+  This covers `agg.seg_kmeans`, `seg_otsu`, `seg_sam2`, `seg_microsam`, `seg_usamy`,
+  `seg_carboseg`, `seg_circles` and `pp.seg_usamy`.
+- **`agg.Aggs(...)` matches by name** when the masks or `imgs` carry names. A name matches
+  by full path, else by file stem (no folder or extension; case-insensitive on Windows).
+  - The masks (with their `info` columns and YOLO detections) and the images are put in
+    the order of `fnames`. They may also cover more images than `fnames`, so
+    `agg.Aggs(seg, ps, imgs, fnames=fns[:3])` takes the first three images.
+  - A name with no match raises a `ValueError`, as do stems that repeat across folders
+    when the full paths differ.
+  - Without `fnames`, the names the images (or else the masks) carry are used, so
+    `image_ids` are file stems instead of `img_0000`, ...
+  - `pixsizes` are taken to be in the order of `fnames`, as the loaders return them.
+  - New check: `fnames` and `imgs` must have one entry per mask (previously a mismatch
+    failed later or went unnoticed).
+- **Per-image inputs** (`utils.by_img_id`): a `SegResult` with names is matched to the
+  `Aggs` images by name and may cover only some of them. Dicts may be keyed by `image_id`
+  or file stem (strings) as well as by `img_id` (ints). This applies to `pp.usamy`
+  (`particles=`, `detections=`), `aggs.view(primaries=)` and `match_detects_to_aggs`.
+  `atems.view(imgs, seg, primaries=)` matches the same way when the images have names
+  (or are file paths). There, names now default to the images' file stems.
+- **Unchanged:** without names (plain lists, arrays, slices such as `imgs[:5]`, or a
+  `SegResult` pickled before this change) everything is still matched by position. The
+  computed values are identical, as the regression tests check. Saved `Aggs` pickles and
+  `save_dir` folders load as before; `SegResult` and `LazyList` pickles without `fnames`
+  get `fnames = None`. Lazy image lists stay lazy when reordered.
+- Behaviour change: a string key such as `'3'` in a per-image dict used to be read as
+  position 3. It is now looked up as an `image_id`.

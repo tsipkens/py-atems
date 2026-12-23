@@ -1,5 +1,6 @@
 """Small helpers shared across subpackages (no plotting or heavy imports)."""
 
+import os
 import threading
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -14,11 +15,13 @@ class LazyList(Sequence):
     from disk or computed from another list); the last `cache` items are kept.
     Works wherever a list of images is expected (len, indexing, iteration).
     The loader must be picklable (a module-level function or functools.partial)
-    for the list to be saved with pickle.
+    for the list to be saved with pickle. fnames: source file of each item
+    (optional; see ImageList).
     """
 
-    def __init__(self, loader, n, cache=4):
+    def __init__(self, loader, n, cache=4, fnames=None):
         self.loader, self.n, self.cache = loader, int(n), int(cache)
+        self.fnames = None if fnames is None else list(fnames)
         self._items, self._lock = OrderedDict(), threading.Lock()
 
     def __len__(self):
@@ -41,10 +44,10 @@ class LazyList(Sequence):
         return x
 
     def __getstate__(self):  # drop the cache and lock when pickling
-        return {'loader': self.loader, 'n': self.n, 'cache': self.cache}
+        return {'loader': self.loader, 'n': self.n, 'cache': self.cache, 'fnames': self.fnames}
 
     def __setstate__(self, state):
-        self.__init__(**state)
+        self.__init__(**state)  # pickles from before fnames: fnames=None
 
     def __repr__(self):
         return f'LazyList({self.n} items, loaded on access)'
@@ -54,9 +57,85 @@ def _apply(func, items, i):
     return func(items[i])
 
 
-def lazy_map(func, items, cache=4):
+def lazy_map(func, items, cache=4, fnames=None):
     """LazyList of func(item) for each item (e.g. a reader over file paths)."""
-    return LazyList(partial(_apply, func, list(items)), len(items), cache=cache)
+    return LazyList(partial(_apply, func, list(items)), len(items), cache=cache, fnames=fnames)
+
+
+class ImageList(list):
+    """
+    A list of images that also holds the file each one came from (.fnames), as
+    the loaders return it. The seg_* methods copy the names to their SegResult,
+    and agg.Aggs uses them to match masks to images by name. Slicing or building
+    a new list gives a plain list without names, which is matched by position.
+    """
+
+    def __init__(self, items=(), fnames=None):
+        super().__init__(items)
+        self.fnames = None if fnames is None else list(fnames)
+
+
+def with_names(imgs, fnames):
+    """imgs with their file names attached (an ImageList, or the LazyList itself)."""
+    if fnames is None:
+        return imgs
+    if isinstance(imgs, LazyList):
+        imgs.fnames = list(fnames)
+        return imgs
+    return ImageList(imgs, fnames)
+
+
+def names_of(x):
+    """File names carried by an image list or SegResult (.fnames), or None if absent or incomplete."""
+    f = getattr(x, 'fnames', None)
+    if f is None or isinstance(x, tuple):  # (an ImageSet's fnames are not names of its fields)
+        return None
+    f = list(f)
+    return f if len(f) == len(x) and all(f) else None
+
+
+def _name_keys(fnames, how):
+    if how == 'path':
+        return [os.path.normcase(os.path.abspath(str(f))) for f in fnames]
+    return [os.path.normcase(os.path.splitext(os.path.basename(str(f)))[0]) for f in fnames]
+
+
+def match_names(want, have, what='images'):
+    """
+    Position in `have` of each file name in `want`, matched by full path, else
+    by file stem (name without folder or extension; case-insensitive on
+    Windows). None if `have` already lists `want` in order. ValueError if a
+    name is missing or a stem repeats.
+    """
+    want, have = [str(f) for f in want], [str(f) for f in have]
+    if want == have:
+        return None
+    for how in ('path', 'stem'):
+        w, h = _name_keys(want, how), _name_keys(have, how)
+        pos = {k: i for i, k in enumerate(h)}
+        if len(pos) == len(h) and len(set(w)) == len(w) and all(k in pos for k in w):
+            idx = [pos[k] for k in w]
+            return None if idx == list(range(len(have))) else idx
+    stems = set(_name_keys(have, 'stem'))
+    missing = [f for f, k in zip(want, _name_keys(want, 'stem')) if k not in stems]
+    if missing:
+        raise ValueError(f'{what}: no entry for {len(missing)} image(s), e.g. '
+                         f'{[os.path.basename(f) for f in missing[:3]]} (matched by file name).')
+    raise ValueError(f'{what}: file names repeat in different folders, so they cannot be '
+                     'matched by name; pass the same file list to both.')
+
+
+def _taken(items, idx, i):
+    return items[idx[i]]
+
+
+def take(items, idx):
+    """items[idx[0]], items[idx[1]], ...; lazy for a LazyList; items itself if idx is None."""
+    if idx is None:
+        return items
+    if isinstance(items, LazyList):
+        return LazyList(partial(_taken, items, list(idx)), len(idx), cache=0)
+    return [items[i] for i in idx]
 
 
 def _chained(lists, offsets, i):
@@ -110,23 +189,49 @@ def paste_mask(mask, crop_box, shape):
     return full
 
 
-def by_img_id(x, n, name='particles'):
+def by_img_id(x, n, name='particles', *, image_ids=None, fnames=None, field='particles'):
     """
-    Per-image results -> {img_id: entry}, dropping None entries. x is a
-    SegResult with particle records (pp.seg_usamy), a list with one entry per
-    image (n images) or a dict {img_id: entry}.
+    Per-image results -> {img_id: entry}, dropping None entries. x is one of:
+
+      SegResult  its particle records (pp.seg_usamy; field='detections': its
+                 .detections). Matched to fnames by file name if both have
+                 names (it may then cover only some of the images), else by
+                 position.
+      dict       {img_id: entry} (int keys) or {image_id: entry} (str keys,
+                 image_ids or file stems).
+      list       one entry per image (n images), by position.
     """
     if type(x).__name__ == 'SegResult':
-        x = (x.extra or {}).get('particles')
+        src = names_of(x)
+        x = x.detections if field == 'detections' else (x.extra or {}).get('particles')
         if x is None:
             raise ValueError(f"{name}: the SegResult has no particle records "
-                             "(extra['particles']); use one from pp.seg_usamy.")
+                             "(extra['particles']); use one from pp.seg_usamy."
+                             if field != 'detections' else f'{name}: the SegResult has no detections.')
+        if src is not None and fnames is not None and all(fnames):
+            pos = match_names(src, fnames, name)  # SegResult entry -> img_id
+            if pos is not None:
+                return {p: v for p, v in zip(pos, x) if v is not None}
     if isinstance(x, dict):
-        return {int(k): v for k, v in x.items() if v is not None}
+        return {_key_pos(k, image_ids, fnames, name): v for k, v in x.items() if v is not None}
     x = list(x)
     if len(x) != n:
         raise ValueError(f'{name}: {len(x)} entries for {n} images (give one per img_id).')
     return {i: v for i, v in enumerate(x) if v is not None}
+
+
+def _key_pos(k, image_ids, fnames, name):
+    """A dict key -> img_id: ints are positions, strings are image_ids or file stems."""
+    if not isinstance(k, str):
+        return int(k)
+    ids = list(image_ids or [])
+    if k in ids:
+        return ids.index(k)
+    stems = _name_keys([f or '' for f in fnames or []], 'stem')
+    key = _name_keys([k], 'stem')[0]
+    if stems.count(key) == 1:
+        return stems.index(key)
+    raise KeyError(f'{name}: no image with image_id or file name {k!r}.')
 
 
 def per_image(x, n, name):

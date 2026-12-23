@@ -47,7 +47,7 @@ import pandas as pd
 import cv2
 
 from .. import tools
-from ..utils import as_list, per_image, by_img_id, concat_lists
+from ..utils import as_list, per_image, by_img_id, concat_lists, names_of, match_names, take
 from ..tools.progress import tqdm2 as tqdm, textdone
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
 from .result import SegResult
@@ -161,7 +161,8 @@ class Aggs(LegacyAggsMixin):
         pixsizes     : nm/pixel, scalar or one per image.
         imgs         : source images (optional, used for display and pp methods
                        that need pixels); a list or a LazyList.
-        fnames       : file names per image (optional).
+        fnames       : file names per image (optional; default: the names the
+                       images or SegResult carry, see below).
         imgs_labeled : integer instance label images (e.g. from seg_usamy);
                        used instead of connected components of imgs_binary.
         image_ids    : stable image keys (default: from fnames, see
@@ -172,18 +173,48 @@ class Aggs(LegacyAggsMixin):
         A SegResult's per-instance columns (.info, e.g. class_id, class_name and
         yolo_confidence from seg_usamy) are added to the table, and its YOLO
         detections to aggs.detections (kind 'aggregate').
+
+        Matching by file name: images from tools.load_imgs/load_dm carry their
+        file names, and the seg_* methods copy them to the SegResult
+        (.fnames). When the masks or imgs carry names, they are matched to
+        fnames by name (full path, else file stem): they may be in another
+        order or cover more images, and a missing name raises a ValueError.
+        Without names (plain lists, older SegResults) they are matched by
+        position, as before.
         """
-        info, dets = None, None
+        info, dets, seg_names = None, None, None
         if isinstance(imgs_binary, SegResult):
             dets = imgs_binary.detections
             if imgs_labeled is None:
                 imgs_labeled, info = imgs_binary.labeled, imgs_binary.info
+                seg_names = names_of(imgs_binary)
         elif imgs_labeled is None and imgs_binary is not None:
+            seg_names = names_of(imgs_binary)
             imgs_labeled = SegResult(as_list(imgs_binary)).labeled  # connected components
         if imgs_labeled is None:
             raise ValueError('Give imgs_binary or imgs_labeled.')
-        src = as_list(imgs_labeled)
+        seg_names = seg_names or names_of(imgs_labeled)
+        img_names = names_of(imgs)
+        src, imgs = as_list(imgs_labeled), as_list(imgs)
+        if fnames is None:
+            fnames = img_names or seg_names
+        if fnames is not None and all(f is not None for f in fnames):
+            fnames = list(fnames)
+            idx = match_names(fnames, seg_names, 'masks') if seg_names else None
+            if idx is not None:  # masks (and their info, detections) in the order of fnames
+                src = take(src, idx)
+                new = {old: k for k, old in enumerate(idx)}
+                if info is not None:
+                    info = info[info['img_id'].isin(new)].assign(img_id=lambda d: d['img_id'].map(new))
+                if dets is not None:
+                    dets = [dets[old] for old in idx]
+            if img_names:
+                imgs = take(imgs, match_names(fnames, img_names, 'imgs'))
         n = len(src)
+        for what, x in (('fnames', fnames), ('imgs', imgs)):
+            if x is not None and len(x) != n:
+                raise ValueError(f'{len(x)} {what} for {n} masks; give one per image '
+                                 '(or images and masks that carry their file names).')
         info_cols = [] if info is None else [c for c in info.columns if c not in ('img_id', 'label')]
         info = {} if info is None else {i: g.set_index('label')[info_cols]
                                         for i, g in info.groupby('img_id')}
@@ -193,7 +224,7 @@ class Aggs(LegacyAggsMixin):
         if len(set(ids)) != n:
             raise ValueError('image_ids must be unique, one per image.')
 
-        self.imgs, self.labels, self.meta = as_list(imgs), [], {}
+        self.imgs, self.labels, self.meta = imgs, [], {}
         rows, status = [], []
         if verbose:
             print('Analyzing aggregates:')  # before the bar, so it isn't split
@@ -343,6 +374,11 @@ class Aggs(LegacyAggsMixin):
         """Position(s) (img_id) of the given image_id(s)."""
         pos = pd.Series(self.images.index, index=self.images['image_id'])
         return pos[image_ids] if np.ndim(image_ids) else int(pos[image_ids])
+
+    def _by_img_id(self, x, name, field='particles'):
+        """Per-image results -> {img_id: entry}, by file name or image_id where known (utils.by_img_id)."""
+        return by_img_id(x, len(self.labels), name, image_ids=self.image_ids,
+                         fnames=self.fnames, field=field)
 
     def _set_primaries(self, method, circles=None, records=None):
         """
@@ -690,9 +726,10 @@ class Aggs(LegacyAggsMixin):
                    or a dict {name: source} to switch between methods:
                      'kook' / 'hough_simple' / 'usamy'  a method in aggs.primaries
                                               (pp.hough_kook2, pp.hough_simple, pp.usamy)
-                     SegResult                pp.seg_usamy
+                     SegResult                pp.seg_usamy (matched by file name
+                                              if it has .fnames)
                      list per img_id          (centers, radii), uSAMY records or labels
-                     (or {img_id: ...})
+                     (or {img_id: ...} / {image_id: ...})
                    Only particles centred inside an aggregate of this table are shown.
         circles  : circles drawn on each aggregate (Circles toggle, key c), any of
                    'da' (amber), 'dp' (black), 'Rg' (black, dashed), as in
@@ -720,7 +757,7 @@ class Aggs(LegacyAggsMixin):
                                      f"aggs = pp.{func}(aggs) first.")
                 src = self.primary_shapes(key)
             else:
-                src = by_img_id(src, len(self.labels), 'primaries')
+                src = self._by_img_id(src, 'primaries')
             return [src.get(i) for i in ids]
 
         if primaries is not None:
@@ -871,8 +908,10 @@ def match_detects_to_aggs(aggs, detections=None, iou_threshold=0.5, overwrite=Fa
     (Hungarian, 1-to-1 within each image, IoU >= iou_threshold). Adds det_id,
     class_id, class_name, yolo_confidence and match_iou (NaN if unmatched).
 
-    detections : YOLO dicts (a list per img_id or {img_id: det}) or a
-                 detections table; stored in aggs.detections (kind 'aggregate').
+    detections : YOLO dicts (a list per img_id, {img_id: det} or
+                 {image_id: det}), a SegResult (its .detections, matched by file
+                 name if it has .fnames) or a detections table; stored in
+                 aggs.detections (kind 'aggregate').
                  Default: the 'aggregate' rows already in aggs.detections.
 
     For an Aggs built without classes (binary masks, label images, other
@@ -891,7 +930,7 @@ def match_detects_to_aggs(aggs, detections=None, iou_threshold=0.5, overwrite=Fa
         det = aggs.detections[aggs.detections['kind'] == 'aggregate']
     else:
         if not isinstance(detections, pd.DataFrame):
-            d = by_img_id(detections, len(aggs.labels), 'detections')
+            d = aggs._by_img_id(detections, 'detections', field='detections')
             detections = tb.detections_table([d.get(i) for i in range(len(aggs.labels))],
                                              aggs.image_ids, 'aggregate')
         det = detections[detections['kind'] == 'aggregate']

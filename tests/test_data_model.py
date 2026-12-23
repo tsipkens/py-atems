@@ -150,6 +150,105 @@ def test_old_aggs_pickle_upgrade():
     pd.testing.assert_frame_equal(old.images, a.images)
 
 
+# -- matching by file name -------------------------------------------------------------------------
+def test_match_names():
+    from atems.utils import match_names
+    assert match_names(['d/a.tif', 'd/b.tif'], ['d/a.tif', 'd/b.tif']) is None
+    assert match_names(['d/b.tif', 'd/a.tif'], ['d/a.tif', 'd/b.tif']) == [1, 0]
+    assert match_names(['a.dm3', 'c'], ['x/c.png', 'y/b.png', 'x/a.png']) == [2, 0]  # stems
+    assert match_names(['d/a.tif'], ['d/a.tif', 'd/b.tif']) == [0]       # subset
+    with pytest.raises(ValueError, match="no entry for 1 image"):
+        match_names(['d/a.tif', 'd/z.tif'], ['d/a.tif', 'd/b.tif'])
+    with pytest.raises(ValueError, match='repeat'):
+        match_names(['p/a.tif'], ['d1/a.tif', 'd2/a.tif'])
+    assert match_names(['d2/a.tif'], ['d1/a.tif', 'd2/a.tif']) == [1]    # full path still works
+
+
+def three_labels():
+    """Three label images told apart by the size of their one aggregate."""
+    labs = []
+    for k in range(3):
+        lab = np.zeros((60, 60), np.uint8)
+        lab[5:15 + 10 * k, 5:15] = 1
+        labs.append(lab)
+    return labs
+
+
+def test_aggs_matches_masks_and_images_by_name():
+    from atems.utils import ImageList, LazyList, lazy_map
+    labs, fns = three_labels(), ['d/a.tif', 'd/b.tif', 'd/c.tif']
+    imgs = ImageList([lab * 10 + k for k, lab in enumerate(labs)], fns)
+    info = pd.DataFrame({'img_id': [0, 1, 2], 'label': [1, 1, 1], 'class_name': ['c', 'b', 'a']})
+    seg = agg.SegResult(labeled=labs[::-1], info=info, fnames=fns[::-1])  # reversed order
+    a = agg.Aggs(seg, [1.0, 2.0, 3.0], imgs, fns, verbose=False)
+    for k in range(3):
+        np.testing.assert_array_equal(a.labels[k], labs[k])
+        assert a.imgs[k][0, 0] == k
+    assert a.image_ids == ['a', 'b', 'c'] and a['class_name'].tolist() == ['a', 'b', 'c']
+    assert a.num_pixels.tolist() == [100, 200, 300] and list(a.pixsizes) == [1, 2, 3]
+
+    b = agg.Aggs(seg, 1.0, imgs, ['d/c.tif', 'd/a.tif'], verbose=False)  # a subset, by name
+    assert b.image_ids == ['c', 'a'] and b.num_pixels.tolist() == [300, 100]
+    assert [im[0, 0] for im in b.imgs] == [2, 0] and b['class_name'].tolist() == ['c', 'a']
+    c = agg.Aggs(seg, 1.0, imgs, verbose=False)  # fnames from the images
+    assert c.fnames == fns and c.num_pixels.tolist() == [100, 200, 300]
+    with pytest.raises(ValueError, match='no entry'):
+        agg.Aggs(seg, 1.0, imgs, ['d/a.tif', 'd/z.tif'], verbose=False)
+
+    # without names: by position, as before (and lengths are checked)
+    d = agg.Aggs(agg.SegResult(labeled=labs[::-1]), 1.0, list(imgs), fns, verbose=False)
+    assert d.num_pixels.tolist() == [300, 200, 100]
+    with pytest.raises(ValueError, match='2 imgs for 3 masks'):
+        agg.Aggs(agg.SegResult(labeled=labs), 1.0, list(imgs)[:2], fns, verbose=False)
+
+    calls = []
+    lazy = lazy_map(lambda i: calls.append(i) or labs[i] * 10 + i, range(3), fnames=fns)
+    e = agg.Aggs(seg, 1.0, lazy, fns[::-1], verbose=False)  # lazy images stay lazy
+    assert isinstance(e.imgs, LazyList) and calls == [] and e.imgs[0][0, 0] == 2
+
+
+def test_seg_methods_record_names():
+    import pickle
+    from atems.utils import ImageList, LazyList
+    p, img = prediction(), np.zeros((40, 50), np.uint8)
+    named = ImageList([img, img], ['d/a.tif', 'd/b.tif'])
+    seg = agg.seg_microsam(named, segmenter=FakeStandalone(p))
+    assert seg.fnames == ['d/a.tif', 'd/b.tif'] and seg.image_ids == ['a', 'b']
+    assert 'named' in repr(seg) and pickle.loads(pickle.dumps(seg)).fnames == seg.fnames
+    assert agg.seg_microsam([img], segmenter=FakeStandalone(p)).fnames is None
+    assert agg.seg_microsam([img], segmenter=FakeStandalone(p), fnames=['q.png']).fnames == ['q.png']
+    with pytest.raises(ValueError, match='1 names for 2 images'):
+        agg.seg_microsam([img, img], segmenter=FakeStandalone(p), fnames=['q.png'])
+    assert pickle.loads(pickle.dumps(named)).fnames == named.fnames
+    assert type(named[:1]) is list  # slices drop the names
+
+    old = agg.SegResult.__new__(agg.SegResult)  # pickled before fnames
+    old.__setstate__({k: v for k, v in seg.__dict__.items() if k != 'fnames'})
+    assert old.fnames is None and old.image_ids is None
+    lazy = LazyList.__new__(LazyList)
+    lazy.__setstate__({'loader': str, 'n': 2, 'cache': 1})
+    assert lazy.fnames is None and lazy[1] == '1'
+
+
+def test_particles_matched_by_name():
+    from atems import pp
+    from atems.utils import by_img_id
+    a = two_images(('x/a.tif', 'x/b.tif'))
+    m = np.ones((4, 4), bool)
+    rec = lambda x, y: [{'mask': m, 'crop_box': [x, y, x + 4, y + 4]}]
+    seg = agg.SegResult([np.zeros((60, 60), bool)], extra={'particles': [rec(10, 10)]},
+                        fnames=['y/b.png'])  # one image only, named by stem
+    new = pp.usamy(a, particles=seg)
+    assert new.primaries[['image_id', 'label']].values.tolist() == [['b', 1]]
+    assert by_img_id({'b': 1, 0: 2}, 2, image_ids=a.image_ids) == {1: 1, 0: 2}
+    assert by_img_id({'b.tif': 1}, 2, fnames=a.fnames) == {1: 1}
+    with pytest.raises(KeyError, match="'z'"):
+        a._by_img_id({'z': 1}, 'particles')
+    seg.fnames = None  # without names: by position, so the length must match
+    with pytest.raises(ValueError, match='1 entries for 2 images'):
+        pp.usamy(a, particles=seg)
+
+
 # -- lazy loading and project folders ----------------------------------------------------------
 def test_lazy_list_and_loaders(tmp_path):
     import pickle
@@ -167,6 +266,7 @@ def test_lazy_list_and_loaders(tmp_path):
     lazy = tools.load_imgs(os.path.join(root, 'images'), n=[0, 1], lazy=True)
     assert isinstance(lazy.imgs, LazyList) and lazy.fnames == eager.fnames
     np.testing.assert_array_equal(lazy.imgs[1], eager.imgs[1])
+    assert eager.imgs.fnames == eager.fnames and lazy.imgs.fnames == eager.fnames  # names travel
 
 
 def test_save_load_dir(tmp_path):

@@ -104,6 +104,26 @@ def test_view_arrays_and_flags(sample, ref_kmeans, kw):
         v2.stop()
 
 
+def test_view_matches_masks_by_name(kw):
+    """A named SegResult (and primaries) are matched to named images by file name."""
+    from atems.utils import ImageList
+    labs = [np.full((20, 30), k + 1, np.uint8) for k in range(3)]
+    fns = ['d/a.tif', 'd/b.tif', 'd/c.tif']
+    imgs = ImageList([np.zeros((20, 30), np.uint8)] * 3, fns)
+    seg = agg.SegResult(labeled=labs[::-1], fnames=fns[::-1])
+    recs = agg.SegResult([np.zeros((20, 30), bool)], fnames=['c.png'],
+                         extra={'particles': [[{'mask': np.ones((2, 2), bool),
+                                                'crop_box': [5, 5, 7, 7]}]]})
+    v = atems.view(imgs, seg, primaries=recs, **kw)
+    try:
+        assert [int(m.max()) for m in v.dataset.masks] == [1, 2, 3]
+        assert v.dataset.names == ['a', 'b', 'c']
+        (pp,) = v.dataset.primaries.values()
+        assert [r is not None for r in pp] == [False, False, True]
+    finally:
+        v.stop()
+
+
 def test_aggs_view_labels_and_subset(aggs, kw):
     v = aggs.view(**kw)
     try:
