@@ -1016,3 +1016,28 @@ already linked by `image_id` (section 16.3).
   get `fnames = None`. Lazy image lists stay lazy when reordered.
 - Behaviour change: a string key such as `'3'` in a per-image dict used to be read as
   position 3. It is now looked up as an `image_id`.
+
+## 22. Uniform console output
+
+Every method now prints the same kind of block: a coloured header with its settings, then
+a progress bar that ends in `DONE` (previously a separate `DONE!` line).
+
+```
+■ k-means  │  Aggregate segmentation
+  Config    km.v6.1
+  Device    CPU, 4 threads
+  Input     2 images, 0.536–0.669 nm/px
+  ━━━━━━━━━━━━━━━━━━━━━━━━━  100%  2/2  00:10  DONE
+```
+
+- The subtitle is the same within a family: `Aggregate segmentation` (`seg_*`),
+  `Primary particle sizing` (`pp.*`) and `Bounding box detection` (YOLO). Loading and
+  writing steps have none. Rows (`Target`, `Model`, `Config`, `Device`, `Options`,
+  `Input`) appear only where they apply.
+- `tools.header(name, rows, kind=)` prints the header and `tools.tqdm2` the bar, also for
+  your own scripts. `tools.textdone()` ends a step that has no bar.
+- Standalone MicroSAM and `load_data`/`save_data` use the same style; standalone MicroSAM
+  now has a progress bar.
+- Where the output cannot show the symbols (cp1252 pipes on Windows), plain characters
+  are used instead.
+- Only the printed text changed, not the computed values.

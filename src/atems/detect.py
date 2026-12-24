@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .tools import tqdm2 as tqdm, textdone
+from .tools.progress import tqdm2 as tqdm, header, describe_input, describe_ort
 from .paths import model_path
 
 __all__ = ["detect_yolo", "detect_usamy_seg", "detect_usamy_pp", "Detector", "MODEL_FILES"]
@@ -60,8 +60,6 @@ class Detector:
         self.output_names = [output.name for output in self.onnx_session.get_outputs()]
         self.class_names = self._load_class_names()
         self.input_height, self.input_width = self._get_input_size()
-
-        print(f"Loaded YOLO model: {self.checkpoint_path.name}")
 
     def _load_class_names(self):
         """Read the class names preserved in the model."""
@@ -219,11 +217,13 @@ class Detector:
         if not imgs:
             return []
 
-        print("Performing YOLO detection:")
-        detections = [self.detect_image(img)
-                      for img in tqdm(imgs, bar_format="{l_bar}{bar:15}{r_bar}{bar:-15b}")]
-        textdone()
-        return detections
+        header("YOLO", {
+            "Target": "primary particles" if self.model_group == "pp" else "aggregates",
+            "Model": self.checkpoint_path.name,
+            "Device": describe_ort(self.onnx_session),
+            "Options": f"confidence {self.confidence:g}, IoU {self.iou_threshold:g}",
+            "Input": describe_input(len(imgs))}, kind="detect")
+        return [self.detect_image(img) for img in tqdm(imgs)]
 
 
 # -----------------------------------------------------------------------------

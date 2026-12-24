@@ -22,7 +22,7 @@ from skimage.feature import canny
 from skimage.transform import hough_circle, hough_circle_peaks
 
 from .. import tools
-from ..tools.progress import tqdm2 as tqdm, textdone
+from ..tools.progress import tqdm2 as tqdm, header, describe_input, describe_threads
 from ..paths import CONFIG_DIR
 from ..utils import as_list, by_img_id
 from ..agg.result import SegResult, named
@@ -93,7 +93,6 @@ def seg_usamy(imgs, pixsizes=None, imgs_detect_pp=None, *,
     now always returned, and both flags were removed.
     """
     if imgs_detect_pp is None:
-        print(f"uSAMY-pp: loaded {len(imgs)} images. Detecting primary particles...", flush=True)
         from .. import detect
         imgs_detect_pp = detect.detect_usamy_pp(imgs, **(yolo_opts or {}))
     if aggregate_masks is not None:
@@ -258,6 +257,16 @@ def _pair_distances(A, B):
     return d[keep], C[rr[keep], cc[keep]]
 
 
+def _describe_aggs(Aggs):
+    """Input row of the console header, for methods that loop over aggregates."""
+    return describe_input(len(Aggs), Aggs['pixsize'], 'aggregate')
+
+
+def _describe_radii(opts):
+    """Options row of the console header: the radii searched by the Hough methods."""
+    return f"radius {opts['rmin'] * 2}–{opts['rmax'] - 1} px"
+
+
 def _load_pcm_opts(opts):
     if opts is None:
         opts = 'v1.s'
@@ -297,12 +306,14 @@ def pcm(Aggs, imgs_binary=None, f_plot=False, f_backup=False, opts=None):
       * returns a new Aggs; the input is not modified.
     """
     Aggs = Aggs.copy()
+    config = ('custom' if isinstance(opts, dict) else os.path.basename(opts) if opts else 'v1.s')
     opts = _load_pcm_opts(opts)
     dp_pcm = np.full(len(Aggs), np.nan)
     if f_plot:
         plt.figure()
 
-    print('Performing PCM loop:')
+    header('PCM', {
+        'Config': config, 'Device': describe_threads(1), 'Input': _describe_aggs(Aggs)}, kind='pp')
     for k, aa in enumerate(tqdm(list(Aggs.index))):
         row = Aggs.loc[aa]
         pixsize = row['pixsize']
@@ -390,7 +401,6 @@ def pcm(Aggs, imgs_binary=None, f_plot=False, f_backup=False, opts=None):
 
     Aggs['dp_pcm'] = dp_pcm
     Aggs['dp'] = dp_pcm
-    textdone()
     return Aggs
 
 
@@ -426,7 +436,8 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
     n = len(Aggs)
     dp, sg = np.full(n, np.nan), np.full(n, np.nan)
 
-    print('Performing EDM-SBS loop:')
+    header('EDM-SBS', {
+        'Device': describe_threads(1), 'Input': _describe_aggs(Aggs)}, kind='pp')
     for k, aa in enumerate(tqdm(list(Aggs.index))):
         pixsize = Aggs.loc[aa, 'pixsize']
         img_dist = distance_transform_edt(_crop_mask(Aggs, imgs_binary, aa, pad=1))
@@ -453,7 +464,6 @@ def edm_sbs(Aggs, imgs_binary=None, pixsizes=None):
         Aggs.meta['edm_sbs'] = curve
     else:  # legacy DataFrame
         Aggs.attrs['edm_sbs'] = curve
-    textdone()
     return Aggs
 
 
@@ -476,6 +486,9 @@ def hough_simple(Aggs, f_plot=False, opts=None):
     radii_range = np.arange(opts['rmin'] * 2, opts['rmax'])
     circles = {}  # img_id -> lists of (row, col) centres and radii
 
+    header('Hough', {
+        'Device': describe_threads(1), 'Options': _describe_radii(opts),
+        'Input': _describe_aggs(Aggs)}, kind='pp')
     for aa in tqdm(list(Aggs.index)):
         pad = 50  # skimage's peak finder fails on very small images
         m = Aggs.mask(aa, crop=True, pad=pad)
@@ -494,7 +507,6 @@ def hough_simple(Aggs, f_plot=False, opts=None):
             b = Aggs.show_agg(aa, pad=pad)
             tools.add_circles(b.axes[0], cx + ox, cy + oy, radii, color='r', lw=0.8)
 
-    textdone()
     Aggs._set_primaries('hough_simple', circles={
         i: (np.asarray(c, dtype=int).reshape(-1, 2), np.asarray(r)) for i, (c, r) in circles.items()})
     return summarize_primaries(Aggs, 'hough_simple')
@@ -523,7 +535,11 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
     Aggs = Aggs.copy()
     circles = {}
 
-    for img_id in tqdm(list(Aggs.img_ids)):
+    img_ids = list(Aggs.img_ids)
+    header('Hough-Kook', {
+        'Device': describe_threads(1), 'Options': _describe_radii(opts),
+        'Input': describe_input(len(img_ids), Aggs.pixsizes[img_ids])}, kind='pp')
+    for img_id in tqdm(img_ids):
         pixsize = Aggs.pixsizes[img_id]
         img = Aggs.image(img_id).astype(float)
 
@@ -547,7 +563,6 @@ def hough_kook2(Aggs, f_plot=False, opts=None, imgs_binary=None):
             tools.draw(ax, Aggs.image(img_id), pixsize=pixsize)
             tools.add_circles(ax, cx, cy, radii, color='r', lw=0.8)
 
-    textdone()
     Aggs._set_primaries('kook', circles=circles)
     Aggs = summarize_primaries(Aggs, 'kook', stat='gmean')
     Aggs['dp'] = Aggs['dp_kook']

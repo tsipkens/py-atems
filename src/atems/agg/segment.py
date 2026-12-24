@@ -30,7 +30,8 @@ except ImportError:
 
 from .. import tools
 from ..utils import as_list, per_image, LazyList
-from ..tools.progress import tqdm2 as tqdm
+from ..tools.progress import (tqdm2 as tqdm, header, textdone, describe_input,
+                              describe_threads)
 from .result import SegResult, named
 
 # sklearn's KMeans warns (via threadpoolctl) when Intel and LLVM OpenMP are both
@@ -52,7 +53,13 @@ def _morph(img_binary, op, radius):
     return out.astype(bool)
 
 
-def _map(fn, items, n_jobs=None, desc=None):
+def _n_threads(n_jobs, n_items):
+    """Threads _map uses: n_jobs=None gives min(4, cpu count); a single item runs serially."""
+    n_jobs = min(4, os.cpu_count() or 1) if n_jobs is None else max(1, int(n_jobs))
+    return 1 if n_items < 2 else n_jobs
+
+
+def _map(fn, items, n_jobs=None):
     """
     Apply fn to items with a progress bar, in parallel threads when n_jobs > 1.
     OpenCV and skimage's filters release the GIL, so threads give real speedups.
@@ -60,10 +67,8 @@ def _map(fn, items, n_jobs=None, desc=None):
     """
     from concurrent.futures import ThreadPoolExecutor
     items = list(items)
-    n_jobs = min(4, os.cpu_count() or 1) if n_jobs is None else max(1, int(n_jobs))
-    if desc:
-        print(desc)
-    if n_jobs == 1 or len(items) < 2:
+    n_jobs = _n_threads(n_jobs, len(items))
+    if n_jobs == 1:
         return [fn(x) for x in tqdm(items)]
     with ThreadPoolExecutor(n_jobs) as ex:
         return list(tqdm(ex.map(fn, items), total=len(items)))
@@ -260,10 +265,13 @@ def seg_kmeans(imgs: list, pixsizes: list, v: str = 'default', keep_features=Fal
     """
     opts = tools.load_config(os.path.join(CONFIG_DIR, f'km.{v}.yaml'))
     imgs, pixsizes = _listify(imgs, pixsizes)
+    header('k-means', {
+        'Config': f'km.{v}',
+        'Device': describe_threads(_n_threads(n_jobs, len(imgs))),
+        'Input': describe_input(len(imgs), pixsizes)}, kind='seg')
     out = _map(lambda k: _kmeans_one(imgs[k], pixsizes[k], opts, 42 + k, keep_features,
                                      n_sample),
-               range(len(imgs)), n_jobs, f'Performing k-means segmentation (v={v}).')
-    tools.textdone()
+               range(len(imgs)), n_jobs)
     extra = {'kmeans': [o[1] for o in out]}
     if keep_features:
         extra['features'] = [o[2] for o in out]
@@ -288,8 +296,10 @@ def seg_otsu(imgs, pixsizes=None, *args, n_jobs=None):
         bw = img > filters.threshold_otsu(img)
         return invert(rolling_ball_double(bw, pixsizes[k], *args))
 
-    img_binary = _map(one, range(len(imgs)), n_jobs, 'Performing Otsu segmentation:')
-    tools.textdone()
+    header('Otsu', {
+        'Device': describe_threads(_n_threads(n_jobs, len(imgs))),
+        'Input': describe_input(len(imgs), pixsizes)}, kind='seg')
+    img_binary = _map(one, range(len(imgs)), n_jobs)
     return SegResult(img_binary, method='otsu')
 
 
@@ -300,17 +310,21 @@ def seg_sam2(imgs, pixsizes=None, *args):
     agg/sam2_segmenter.py.
     """
     import io, pickle, subprocess, sys
+    imgs = as_list(imgs)
     buffer = io.BytesIO()
-    pickle.dump([np.asarray(im) for im in as_list(imgs)], buffer)  # plain arrays for the subprocess
+    pickle.dump([np.asarray(im) for im in imgs], buffer)  # plain arrays for the subprocess
 
-    print('Running SAM2 subprocess (this could take a while) ...')
+    header('SAM2', {
+        'Model': 'sam2.1_hiera_large.pt',  # model and device are set in sam2_segmenter.py
+        'Device': 'CUDA, subprocess (no progress shown)',
+        'Input': describe_input(len(imgs), pixsizes)}, kind='seg')
     process = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__),
                                                              'sam2_segmenter.py')],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
     stdout, _ = process.communicate(input=buffer.getvalue())
     imgs_binary = pickle.loads(stdout)
-    tools.textdone()
+    textdone()
     return SegResult(list(imgs_binary), method='sam2')
 
 
@@ -388,7 +402,7 @@ def seg_carboseg(imgs, pixsizes=None, opts=None):
     pixsizes = per_image(pixsizes, len(imgs), 'pixsizes')
     imgs = [np.array(Image.fromarray(im.T).resize((2240, 1952))) for im in imgs]
 
-    imgs_binary = carboseg.Classifier().run(imgs)
+    imgs_binary = carboseg.Classifier().run(imgs, pixsizes)
     for ii in range(len(imgs_binary)):
         imgs_binary[ii] = np.array(Image.fromarray(imgs_binary[ii]).resize(sz))
         if pixsizes[ii] is not None:
@@ -401,7 +415,10 @@ def seg_carboseg(imgs, pixsizes=None, opts=None):
 def seg_circles(imgs, pixsizes=None, maxRadius=200):
     """Dark circular particles via the Hough transform (one mask per image)."""
     imgs_binary = []
-    print('Performing circles segmentation:')
+    header('Hough circles', {
+        'Device': describe_threads(1),
+        'Options': f'radius 20–{maxRadius} px',
+        'Input': describe_input(len(imgs), pixsizes)}, kind='seg')
     for img in tqdm(imgs):
         mask_all = np.zeros(img.shape, dtype=bool)
         img = cv2.bitwise_not(cv2.medianBlur(img, 7))
@@ -419,6 +436,5 @@ def seg_circles(imgs, pixsizes=None, maxRadius=200):
                 if np.percentile(img[mask], 30) > 1.05 * np.mean(img[ring]):
                     mask_all |= mask
         imgs_binary.append(mask_all)
-    tools.textdone()
     return SegResult(imgs_binary, method='circles')
 

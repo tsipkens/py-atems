@@ -14,7 +14,7 @@ The old names (`tools.imshow_binary2`, `tools.load_dm3`, ...) are in
 atems.legacy.tools.
 """
 
-from .progress import tqdm2, textdone, textblue, GREEN, BLUE, GRAY, RESET
+from .progress import (tqdm2, header, textdone, textwarn, textblue, GREEN, BLUE, GRAY, RESET)
 from .image import (to_uint8, to_rgb, nice_length, scale_label, overlay_scale, render,
                     draw_yolo_detections, draw_microsam_particles, enhance_contrast,
                     bbox2mask, MASK_RGB, PALETTE_RGB)

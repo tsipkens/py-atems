@@ -9,7 +9,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from ..tools import tqdm2 as tqdm, textdone
+from ..tools.progress import tqdm2 as tqdm, header, describe_input, describe_torch
 from ..paths import model_path
 from ..utils import crop_mask
 
@@ -105,6 +105,20 @@ def _options(cls, opts):
     return result
 
 
+def model_rows(segmenter, checkpoint, default, device, needed=True):
+    """
+    Model and Device rows of the console header, for an existing segmenter or the
+    one that will be loaded from checkpoint (or default). needed=False: no model
+    will be loaded, so torch is not imported to look up the device.
+    """
+    if segmenter is not None:
+        path, device = getattr(segmenter, "checkpoint", None), getattr(segmenter, "device", None)
+        return {"Model": None if path is None else Path(path).name,
+                "Device": None if device is None else describe_torch(device)}
+    return {"Model": Path(checkpoint or default).name,
+            "Device": describe_torch(device) if needed else None}
+
+
 def _images(imgs, pixsizes):
     if not isinstance(imgs, (list, tuple)):
         raise TypeError("imgs must be a list of images, e.g. [image].")
@@ -189,6 +203,7 @@ class MicroSAM:
                 "MicroSAM requires torch, torchvision and segment-anything."
             ) from exc
         
+        self.checkpoint = checkpoint
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         state = load_weights(checkpoint)
         state = state.get("model_state", state.get("state_dict", state))
@@ -235,6 +250,7 @@ class StandaloneMicroSAM:
         checkpoint = Path(checkpoint) if checkpoint is not None else STANDALONE_CHECKPOINT
         if not checkpoint.is_file():
             raise FileNotFoundError(f"Standalone MicroSAM weights not found: {checkpoint}")
+        self.checkpoint = checkpoint
         # micro_sam imports Numba's cached functions through torch_em/napari.
         # On restricted Windows installs, its default package cache can stall
         # during import. Keep a writable persistent cache outside site-packages.
@@ -383,7 +399,10 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
     opts = _options(GuidedOptions, opts)
     records, labels, rows = [], [], []
 
-    print('Processing with uSAM:')
+    n_boxes = sum(len(d["boxes"]) for d in imgs_detect)
+    header("uSAMY", {
+        **model_rows(segmenter, checkpoint, DEFAULT_CHECKPOINT, device, n_boxes > 0),
+        "Input": f"{describe_input(len(imgs), pixsizes)}, {n_boxes} detections"}, kind="seg")
     for image, detection in tqdm(zip(imgs, imgs_detect), total=len(imgs)):
         rgb = _rgb(image)
         shape = rgb.shape[:2]
@@ -432,7 +451,6 @@ def segment_usamy(imgs, imgs_detect, pixsizes=None, *, checkpoint=None,
                 crop, crop_box = crop_mask(mask)
                 image_records.append(dict(row, mask=crop, crop_box=crop_box, **extras))
         records.append(image_records)
-    textdone()
     return labels, rows, (records if return_instances else None)
 
 
@@ -447,7 +465,12 @@ def segment_standalone(imgs, pixsizes=None, *, checkpoint=None, model_type="vit_
     imgs = _images(imgs, pixsizes)
     opts = _options(StandaloneOptions, opts)
     binaries, records = [], []
-    for image in imgs:
+    tiles = f", {opts.tile_fraction:.0%} tiles" if opts.use_tiling else ""
+    header("MicroSAM", {
+        **model_rows(segmenter, checkpoint, STANDALONE_CHECKPOINT, device, len(imgs) > 0),
+        "Options": f"mode {opts.mode}{tiles}",
+        "Input": describe_input(len(imgs), pixsizes)}, kind="seg")
+    for image in tqdm(imgs):
         image = np.asarray(image)
         if image.ndim == 3 and image.shape[2] == 1:
             image = image[:, :, 0]

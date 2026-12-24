@@ -8,10 +8,10 @@ import os
 import cv2
 import numpy as np
 from ..agg.microsam import (
-    MicroSAM, _rgb, _detections, square_window, local_box, pad_box, box_area,
+    MicroSAM, model_rows, _rgb, _detections, square_window, local_box, pad_box, box_area,
 )
 from ..paths import model_path
-from ..tools.progress import tqdm2 as tqdm, textdone
+from ..tools.progress import tqdm2 as tqdm, header, describe_input
 
 DEFAULT_CHECKPOINT = model_path("MicroSAM-pp", "PyTorch", "MSAM_PP_V1.weights.pt")  # from convert_checkpoint
 
@@ -132,7 +132,12 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
     binaries, particles = [], []
     # One bar for all images: each image is 1 unit, split evenly over its YOLO
     # candidates (10 images with 5 candidates each: 10 % per image, 2 % per candidate).
-    print('Segmenting primary particles (usamy-pp):')
+    n_boxes = sum(len(d['boxes']) for d in imgs_detect_pp)
+    header('uSAMY-pp', {
+        **model_rows(segmenter, checkpoint, DEFAULT_CHECKPOINT, device, n_boxes > 0),
+        'Options': f'{opts.window_size} px windows, '
+                   f'{"shared" if opts.shared_windows else "one per particle"}',
+        'Input': f'{describe_input(len(imgs), pixsizes)}, {n_boxes} detections'}, kind='pp')
     bar = tqdm(total=len(imgs))
     for image_index, (image, detection, scale) in enumerate(
         zip(imgs, imgs_detect_pp, scales), start=1
@@ -191,7 +196,6 @@ def segment(imgs, imgs_detect_pp, pixsizes=None, *, opts=None,
         binaries.append(union)
         particles.append(records)
     bar.close()
-    textdone()
     return binaries, particles
 
 

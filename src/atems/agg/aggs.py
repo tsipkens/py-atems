@@ -48,7 +48,7 @@ import cv2
 
 from .. import tools
 from ..utils import as_list, per_image, by_img_id, concat_lists, names_of, match_names, take
-from ..tools.progress import tqdm2 as tqdm, textdone
+from ..tools.progress import tqdm2 as tqdm, header, describe_input
 from .metrics import measure_labels, box_counting, gyration, get_perimeter2  # noqa: F401
 from .result import SegResult
 from . import tables as tb
@@ -228,7 +228,8 @@ class Aggs(LegacyAggsMixin):
         self.imgs, self.labels, self.meta = imgs, [], {}
         rows, status = [], []
         if verbose:
-            print('Analyzing aggregates:')  # before the bar, so it isn't split
+            header('Analyzing aggregates', {'Input': describe_input(n, pixsizes)},
+                   kind='seg', subtitle='Measuring size and shape')
         it = tqdm(range(n)) if verbose else range(n)
         for ii in it:
             lab, source, s = _label_image(src[ii], min_size=min_size, max_aggs=maxagg,
@@ -247,8 +248,6 @@ class Aggs(LegacyAggsMixin):
                 vals = info.get(ii, pd.DataFrame(columns=info_cols)).reindex(source)
                 res.update({c: vals[c].to_numpy() for c in info_cols})
             rows.append(pd.DataFrame(res))
-        if verbose:
-            textdone()
 
         columns = COLUMNS + info_cols
         df = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=columns[1:])

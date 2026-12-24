@@ -10,7 +10,7 @@ import onnxruntime as ort
 
 from PIL import Image
 
-from ..tools import tqdm2 as tqdm, textdone
+from ..tools.progress import tqdm2 as tqdm, header, describe_input, describe_ort
 from ..paths import model_path
 
 from concurrent.futures import ThreadPoolExecutor
@@ -128,32 +128,21 @@ class Classifier:
         # Format and return prediction.
         return prediction.squeeze().round().astype(bool)
 
-    # def run(self, imgs):
-    #     """
-    #     Upper level wrapper to classify a series of images.
-    #     Takes a list of file paths as input.
-    #     """
-    #     predictions = [None] * len(imgs)  # initialize the predictions list
-
-    #     # Loop through images and generate predictions.
-    #     print("Performing carboseg segmentation:")
-    #     for ii in tqdm(range(len(imgs)), bar_format="{l_bar}{bar:15}{r_bar}{bar:-15b}"):
-    #         img = Image.fromarray(imgs[ii]).convert("RGB")  # read in image
-    #         predictions[ii] = self.classify_image(img)  # run classifier on image
-    #     print("DONE.\n")
-
-    #     return predictions
-    
-    def run(self, imgs):
+    def run(self, imgs, pixsizes=None):
         """
-        Processes images in parallel batches of 3.
+        Processes images in 4 parallel threads.
         Maintains the fixed Batch=1 requirement of the ONNX model.
+        pixsizes (nm/px) are only reported in the console header.
         """
         if not imgs:
             return []
 
-        print(f"Performing carboseg segmentation (batch=3):")
-        
+        n_threads = 4
+        header('carboseg', {
+            'Model': self.checkpoint_path.name,
+            'Device': f'{describe_ort(self.onnx_session)}, {n_threads} images in parallel',
+            'Input': describe_input(len(imgs), pixsizes)}, kind='seg')
+
         # Internal helper to handle the per-image logic
         def process_one(img_data):
             img = Image.fromarray(img_data).convert("RGB")
@@ -168,17 +157,9 @@ class Classifier:
             pred = self.onnx_session.run(None, {self.input_name: input_tensor})[0]
             return pred.squeeze().round().astype(bool)
 
-        # Execute with 3 threads
-        # This allows 3 images to be in different stages (prep/inference) at once
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            predictions = list(tqdm(
-                executor.map(process_one, imgs), 
-                total=len(imgs),
-                bar_format="{l_bar}{bar:15}{r_bar}{bar:-15b}"
-            ))
-
-        textdone()
-        return predictions
+        # Threads allow several images to be in different stages (prep/inference) at once.
+        with ThreadPoolExecutor(max_workers=n_threads) as executor:
+            return list(tqdm(executor.map(process_one, imgs), total=len(imgs)))
 
     @staticmethod
     def save_predictions(predictions, image_paths, folder="output"):

@@ -15,7 +15,7 @@ import pandas as pd
 from PIL import Image
 
 from ..utils import lazy_map, with_names
-from .progress import tqdm2, textdone
+from .progress import tqdm2, header, textdone, textwarn, describe_input
 from .image import overlay_scale, draw_yolo_detections
 
 RASTER_EXT = ('.tif', '.tiff', '.jpg', '.jpeg', '.png')
@@ -93,8 +93,6 @@ def load_imgs(fd=None, n=None, detect=False, lazy=False):
     a 'filenames' column, pixel sizes are matched by file name. Always
     returns an ImageSet (previously a bare list when detect=False).
     """
-    print('Loading images:')
-
     if fd is None:
         from tkinter.filedialog import askopenfilenames
         fns = list(askopenfilenames(filetypes=[('Image files', '*.tif *.jpg *.png')]))
@@ -111,18 +109,19 @@ def load_imgs(fd=None, n=None, detect=False, lazy=False):
     if n is not None:
         fns = [fns[i] for i in np.atleast_1d(n)]
 
+    header('Loading images ...',
+           {'Input': describe_input(len(fns)) + (', read on access' if lazy else '')})
     if lazy:
         csv = fd is not None and os.path.exists(os.path.join(fd, 'pixsizes.csv'))
         if detect and not csv:
             raise ValueError('lazy=True with detect=True needs pixsizes.csv in the folder '
                              '(footer OCR reads every image).')
         pixsizes = load_pixsizes(fd, filenames=fns) if detect else np.full(len(fns), np.nan)
-        print(f'{len(fns)} images, read on access.\n')
+        textdone()
         return ImageSet(lazy_map(read_image, fns, fnames=fns), np.asarray(pixsizes, float), fns)
 
     with ThreadPoolExecutor() as ex:
         raw = list(tqdm2(ex.map(_read_gray, fns), total=len(fns)))
-    textdone()
 
     if not detect:
         return ImageSet(with_names(raw, fns), np.full(len(raw), np.nan), fns)
@@ -136,7 +135,7 @@ def load_imgs(fd=None, n=None, detect=False, lazy=False):
         try:
             Imgs = detect_footer_scale(Imgs)
         except Exception as e:
-            print(f'Could not get pixel size ({e}).')
+            textwarn(f'Could not get pixel size ({e}).')
             for img in Imgs:
                 img['cropped'], img['pixsize'] = img['raw'], np.nan
 
@@ -151,7 +150,6 @@ def detect_footer_scale(Imgs):
     CHANGED: images without a white footer now fall back to looking for a
     black footer (previously an IndexError skipped that fallback).
     """
-    print('Looking for footers/scale:')
     import pytesseract
     from pytesseract import Output
     # CHANGED: the executable comes from TESSERACT_CMD, else the usual Windows
@@ -163,6 +161,7 @@ def detect_footer_scale(Imgs):
     keywords = ['nm/pix', 'nmlpix', 'nm/plx', 'nm/101x', 'um/pix', 'umlpix', 'um/plx',
                 'um/101x', 'pm/pix', 'pmlpix', 'pm/plx', 'pm/101x', 'nm', 'um', 'pm']
 
+    header('Read footers and scale', {'Input': describe_input(len(Imgs))})
     for img in tqdm2(Imgs):
         raw = img['raw']
         rows = np.flatnonzero(np.sum(raw, axis=1) > 0.9 * raw.shape[1] * 255)  # white
@@ -187,10 +186,8 @@ def detect_footer_scale(Imgs):
                 pass
 
     if any(np.isnan([i['pixsize'] for i in Imgs])):
-        print('\033[93mWarning: One or more footers or scales not found. The cropped image '
-              'is the raw image. Assign pixel size manually if needed.\033[0m\n')
-    else:
-        textdone()
+        textwarn('Warning: One or more footers or scales not found. The cropped image '
+                 'is the raw image. Assign pixel size manually if needed.')
     return Imgs
 
 
@@ -221,8 +218,9 @@ def load_dm(fd, n=None, to_scale=True, lazy=False):
     (a LazyList); a file whose pixels are unreadable then fails on access.
     """
     from .. import dm_lib as dm
-    print('Loading DM3/DM4 files:')
     selected = _dm_files(fd, n)
+    header('Load DM3/DM4', {
+        'Input': describe_input(len(selected)) + (', pixels read on access' if lazy else '')})
     pixsizes, imgs, loaded, skipped = [], [], [], []
     for filename in tqdm2(selected):
         path = os.path.join(fd, filename)
@@ -238,7 +236,6 @@ def load_dm(fd, n=None, to_scale=True, lazy=False):
             continue
         pixsizes.append(pixsize)
         loaded.append(filename)
-    textdone()
     _warn_skipped(skipped)  # after the bar, so it is not split
     if lazy:
         paths = [os.path.join(fd, f) for f in loaded]
@@ -444,7 +441,7 @@ def _ensure_folder(fname):
 def save_data(fname, data):
     """Pickle data (e.g., a dict of variables)."""
     _ensure_folder(fname)
-    print('Saving data ...')
+    header('Save data')
     with open(fname, 'wb') as file:
         pickle.dump(data, file)
     textdone()
@@ -452,10 +449,10 @@ def save_data(fname, data):
 
 def load_data(fname):
     """Load a pickled dict and return its values as a tuple."""
-    print('Loading data...')
+    header('Load data')
     with open(fname, 'rb') as file:
         data = pickle.load(file)
-    print(f'Loaded {len(data)} variables: ({", ".join(data.keys())})')
+    print(f'  Loaded {_n_vars(data)} ({", ".join(data.keys())})')
     textdone()
     return tuple(data.values())
 
@@ -542,7 +539,7 @@ def load_workspace(fname):
 def write_aggs(fname, Aggs):
     """Write an Aggs table (agg.Aggs or DataFrame) to Excel."""
     _ensure_folder(fname)
-    print('Writing Aggs ...')
+    header('Write aggregates')
     df = Aggs.df if hasattr(Aggs, 'df') else pd.DataFrame(Aggs)
     df.drop(columns=[c for c in ('image', 'binary') if c in df.columns]).to_excel(fname, index=False)
     textdone()
@@ -558,11 +555,10 @@ def write_images(fd, imgs, pixsizes=None, fnames=None, prefix=''):
     prefix = prefix + '_' if prefix else ''
     if fnames is None:
         fnames = [os.path.join(fd, f'{prefix}{ii:03d}.png') for ii in range(len(imgs))]
-    print('Writing images:')
+    header('Write images', {'Input': describe_input(len(imgs), pixsizes)})
     for ii in tqdm2(range(len(imgs))):
         img = imgs[ii] if pixsizes is None else overlay_scale(imgs[ii], pixsizes[ii])
         Image.fromarray(img).save(fnames[ii])
-    textdone()
 
 
 def write_binary(fd, imgs, imgs_binary, pixsizes=None, ext='svg', **kwargs):
@@ -575,12 +571,11 @@ def write_binary(fd, imgs, imgs_binary, pixsizes=None, ext='svg', **kwargs):
     import matplotlib.pyplot as plt
     os.makedirs(fd, exist_ok=True)
     pixsizes = kwargs.pop('pixsize', pixsizes)
-    print('Writing figures (w/ binary mask):')
+    header('Write figures', {'Input': describe_input(len(imgs), pixsizes)})
     b = show(imgs, imgs_binary, pixsizes=pixsizes, idx=[0], **kwargs)  # renders any item
     for ii in tqdm2(range(len(imgs))):
         b.save(os.path.join(fd, f'{ii:03d}.{ext}'), items=[ii])
     plt.close(b.fig)
-    textdone()
 
 
 def write_yolo_detections(fd, imgs, detections, fnames=None):
@@ -591,18 +586,15 @@ def write_yolo_detections(fd, imgs, detections, fnames=None):
         raise ValueError('imgs and detections must contain the same number of items.')
     if fnames is not None and len(fnames) != len(imgs):
         raise ValueError('fnames and imgs must contain the same number of items.')
-    print('Writing YOLO detection images:')
+    header('Write YOLO detections', {'Input': describe_input(len(imgs)), 'Output': out.resolve()})
     for ii in tqdm2(range(len(imgs))):
         name = f'{ii:03d}_yolo.png' if fnames is None else Path(fnames[ii]).stem + '_yolo.png'
         Image.fromarray(draw_yolo_detections(imgs[ii], detections[ii])).save(out / name)
-    print(f'YOLO images saved to: {out.resolve()}')
-    textdone()
 
 
 def dm32img(fd, n=None, ext='png'):
     """Convert DM3/DM4 files in a folder to images (written next to them)."""
     imgs, _, fns = load_dm(fd, n)
-    print('Writing images:')
+    header('Write images', {'Input': describe_input(len(imgs))})
     for img, fn in zip(tqdm2(imgs), fns):
         cv2.imwrite(os.path.join(fd, f'{fn}.{ext}'), img)
-    textdone()
